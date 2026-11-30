@@ -41,19 +41,27 @@ test('metadata edits discard stale stock, IDs, timestamps and financial fields',
 
 function profileDb(existing, error = null) {
   const writes = [];
+  const reads = [];
   const db = { from() { return {
-    select() { return { eq() { return { maybeSingle: async () => ({ data: existing ?? (writes.length ? {id:'user',is_active:true,is_approved:true} : null), error }) }; } }; },
+    select(columns) { reads.push(columns.split(', ')); return { eq() { return { maybeSingle: async () => ({ data: existing ?? (writes.length ? {id:'user',is_active:true,is_approved:true} : null), error }) }; } }; },
     insert(value) { writes.push(['insert', value]); return Promise.resolve({ error: null }); },
     update(value) { writes.push(['update', value]); return { eq: async () => ({ error: null }) }; },
   }; } };
-  return { db, writes };
+  return { db, reads, writes };
 }
 const auth = { identities:[{provider:'slack_oidc',identity_data:{provider_id:'slack',custom_claims:{'https://slack.com/team_id':'team'}}}], id: 'user', email: 'member@example.test', user_metadata: { full_name: 'Member', team_id: 'team', provider_id: 'slack', avatar_url: 'avatar' } };
 const existing = { id: 'user', email: auth.email, name: 'Member', slack_user_id: 'slack', slack_workspace_id: 'team', avatar_url: 'avatar', role: 'admin', is_approved: false, balance: 1250, deferred_balance: 520, points_balance: 80 };
 test('viewing an unchanged profile performs no write and preserves approval, role and every balance', async () => {
   const r = profileDb(existing);
-  await load('lib/supabase/sync-user.ts', { '@/lib/supabase/server': { createAdminClient: () => r.db } }).syncUserProfile(auth);
+  const { syncUserProfile } = load('lib/supabase/sync-user.ts', { '@/lib/supabase/server': { createAdminClient: () => r.db } });
+  const profile = await syncUserProfile({ ...auth, user_metadata: { full_name: 'Member' } });
   assert.deepEqual(r.writes, []);
+  assert.equal(r.reads.length, 1);
+  for (const field of ['balance', 'deferred_balance', 'points_balance', 'avatar_url']) {
+    assert.ok(r.reads[0].includes(field));
+    assert.equal(profile[field], existing[field]);
+  }
+  assert.equal(profile.is_approved, false);
 });
 test('changed profile updates metadata only; read failure never falls back to an overwriting upsert', async () => {
   const r = profileDb({ ...existing, name: 'Old name' });
@@ -98,6 +106,34 @@ test('server page authorization redirects an unverified session before reading m
     'next/navigation': { redirect: (location) => { throw new Error(`redirect:${location}`); } },
   });
   await assert.rejects(() => requireAdminPage(), /redirect:\/admin\/login/);
+});
+
+test('the public item list reads the catalog and display order concurrently', async () => {
+  const started = [];
+  let resolveCatalog;
+  const catalog = new Promise(resolve => { resolveCatalog = resolve; });
+  const items = [{ id: 'tea', name: 'Tea' }, { id: 'water', name: 'Water' }];
+  const { GET } = load('app/api/items/route.ts', {
+    '@/lib/admin-session': {},
+    '@/lib/supabase/server': { createAdminClient: () => ({
+      from(table) {
+        assert.equal(table, 'items');
+        started.push('catalog');
+        return { select: () => ({ order: () => catalog }) };
+      },
+    }) },
+    '@/lib/item-order-server': { loadItemDisplayOrder: async () => {
+      started.push('order');
+      return { itemIds: ['water', 'tea'] };
+    } },
+    'next/server': { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200 }) } },
+    'next/cache': {},
+  });
+
+  const response = GET();
+  assert.deepEqual(started, ['catalog', 'order']);
+  resolveCatalog({ data: items, error: null });
+  assert.deepEqual(plain(await response), { body: [items[1], items[0]], status: 200 });
 });
 
 test('product PUT sends only metadata and detects concurrent edits without overwriting stock', async () => {
