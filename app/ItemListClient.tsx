@@ -227,18 +227,13 @@ export default function ItemListClient({
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {filtered.map((item, i) => (
-                  <div
+                {filtered.map((item) => (
+                  <ItemCard
                     key={item.id}
-                    className="animate-slide-up"
-                    style={{ animationDelay: `${i * 40}ms`, animationFillMode: 'both' }}
-                  >
-                    <ItemCard
-                      item={item}
-                      isFavorite={favoriteItemIdSet.has(item.id)}
-                      onToggleFavorite={handleToggleFavorite}
-                    />
-                  </div>
+                    item={item}
+                    isFavorite={favoriteItemIdSet.has(item.id)}
+                    onToggleFavorite={handleToggleFavorite}
+                  />
                 ))}
               </div>
             </section>
