@@ -9,6 +9,7 @@ import { GripVertical, Pencil, Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useRouter, useSearchParams } from 'next/navigation';
 import ObjectWorkspace, { useObjectSelection } from '@/components/admin/ObjectWorkspace';
+import ProductStatusBadge from '@/components/admin/ProductStatusBadge';
 import ProductRestock from '@/components/admin/ProductRestock';
 import StockAdjustment from '@/components/admin/StockAdjustment';
 import StockReceiptHistory from '@/components/admin/StockReceiptHistory';
@@ -314,7 +315,16 @@ export default function ItemsClient({ items, categories, orderSettings }: Props)
       {selectedId && !selected && <p role="status" className="text-sm text-amber-300">この商品は見つかりません。一覧から選び直してください。</p>}
       <ObjectWorkspace selected={Boolean(selected)} label="商品詳細" onClose={() => setSelectedId(null)} detail={selected && <section aria-label="選択した商品">
         <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">{selected.image_url && <img src={selected.image_url} alt="" className="h-16 w-16 shrink-0 rounded-xl bg-gray-800 object-contain"/>}<div><h2 className="wrap-break-word text-xl font-bold text-white">{selected.name}</h2><p className="mt-1 text-sm text-gray-400">{new Product(selected).status} · ¥{selected.price.toLocaleString()} · {selected.category?.name ?? 'カテゴリ未設定'}</p></div></div>
+          <div className="flex min-w-0 items-center gap-3">
+            {selected.image_url && <img src={selected.image_url} alt="" className="h-16 w-16 shrink-0 rounded-xl bg-gray-800 object-contain" />}
+            <div className="min-w-0">
+              <h2 className="wrap-break-word text-xl font-bold text-white">{selected.name}</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-400">
+                <ProductStatusBadge status={new Product(selected).status} />
+                <span>¥{selected.price.toLocaleString()} · {selected.category?.name ?? 'カテゴリ未設定'}</span>
+              </div>
+            </div>
+          </div>
         </div>
         <ObjectDetailNavigation value={detailView} onChange={setDetailView} options={[{id:'overview',label:'商品情報'},{id:'stock',label:'在庫・入荷'},{id:'orders',label:'購入履歴'}]}/>
         {detailView === 'overview' && <>
@@ -369,7 +379,16 @@ export default function ItemsClient({ items, categories, orderSettings }: Props)
               </div>
             </td>
             <td className="whitespace-nowrap px-3 py-3 font-mono text-white">¥{item.price.toLocaleString()}</td>
-            <td className="px-3 py-3"><p className="font-mono text-white">{item.is_unlimited_stock ? '∞' : <button type="button" aria-label={`${item.name}の在庫・入荷履歴`} onClick={() => setSelectedId(item.id, { view: 'stock' })} className="underline decoration-gray-600 underline-offset-4">{item.stock}</button>}</p><p className={`text-xs ${isItemLowStock(item) ? 'text-amber-300' : 'text-gray-400'}`}>{new Product(item).status}</p></td>
+            <td className="px-3 py-3">
+              <p className="mb-0.5 font-mono text-white">
+                {item.is_unlimited_stock ? '∞' : (
+                  <button type="button" aria-label={`${item.name}の在庫・入荷履歴`} onClick={() => setSelectedId(item.id, { view: 'stock' })} className="underline decoration-gray-600 underline-offset-4">
+                    {item.stock}
+                  </button>
+                )}
+              </p>
+              <ProductStatusBadge status={new Product(item).status} />
+            </td>
             <td className="px-3 py-3"><div className="flex flex-wrap justify-end gap-2">
               {!item.is_unlimited_stock && <Link prefetch={false} aria-label={`${item.name}の入荷を記録`} href={purchaseEntryHref({ itemId: item.id, returnTo: `/admin/items${query.toString() ? `?${query}` : ''}` })} className="rounded-lg border border-gray-600 px-3 py-2 text-xs text-white hover:bg-gray-800">入荷</Link>}
               <button type="button" disabled={Boolean(loading)} aria-label={`${item.name}の商品情報を編集`} onClick={() => openEdit(item)} className="rounded-lg px-2 py-2 text-xs text-gray-300 hover:bg-gray-800 disabled:opacity-50">編集</button>
