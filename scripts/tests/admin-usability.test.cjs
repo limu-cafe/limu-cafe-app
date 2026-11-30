@@ -85,13 +85,20 @@ test('exact pending counts avoid empty-page round trips without hiding rows unde
 test('the product page reuses the authenticated profile for the navbar, with one profile check and no second sync', async () => {
   let profileReads = 0, authReads = 0;
   const user = { id: 'fixture-user', user_metadata: { name: '架空会員' } };
-  const query = { select() { return query; }, eq() { return query; }, order() { return query; }, then(resolve) { return Promise.resolve({ data: [], error: null }).then(resolve); } };
+  const photo = 'data:image/png;base64,iVBORw0KGgo=';
+  const item = { id: '00000000-0000-4000-8000-000000000010', name: '緑茶', image_url: photo };
+  const from = (table) => {
+    const query = { select: () => query, eq: () => query, order: () => query,
+      then: resolve => resolve({ data: table === 'items' ? [item] : [], error: null }) };
+    return query;
+  };
   const mocks = {
     react: { cache(fn) { let value; return () => value ??= fn(); }, Suspense: 'suspense' },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'next/navigation': { redirect: url => { throw Error('redirect:' + url); } },
     'next/cache': { unstable_noStore() {} },
-    '@/lib/supabase/server': { createClient: async () => ({ auth: { getUser: async () => { authReads++; return { data: { user } }; } } }), createAdminClient: () => ({ from: () => query }) },
+    'node:crypto': require('node:crypto'),
+    '@/lib/supabase/server': { createClient: async () => ({ auth: { getUser: async () => { authReads++; return { data: { user } }; } } }), createAdminClient: () => ({ from }) },
     '@/lib/slack-identity': { verifiedSlackIdentity: () => ({}) },
     '@/lib/supabase/sync-user': { syncUserProfile: async () => { profileReads++; return { is_active: true, is_approved: true, balance: 1200 }; } },
     '@/components/layout/UserLayout': { default: 'user-layout' },
@@ -103,8 +110,42 @@ test('the product page reuses the authenticated profile for the navbar, with one
   const page = await load('app/page.tsx', mocks).default();
   assert.equal(page.props.initialUser.balance, 1200);
   const content = nodes(page).find(n => typeof n.type === 'function');
-  await content.type(content.props);
+  const rendered = await content.type(content.props);
+  assert.match(rendered.props.items[0].image_url, /^\/api\/items\/00000000-0000-4000-8000-000000000010\/image\?v=[a-f0-9]{24}$/);
+  assert.equal(JSON.stringify(rendered.props).includes(photo), false);
   assert.equal(profileReads, 1); assert.equal(authReads, 1);
+});
+
+test('catalog photos use versioned URLs, return safe raster bytes, and query only visible products', async () => {
+  const id = '00000000-0000-4000-8000-000000000010';
+  const source = 'data:image/png;base64,iVBORw0KGgo=';
+  const compileMocks = { 'node:crypto': require('node:crypto') };
+  const { catalogImageUrl } = load('lib/catalog-image.ts', compileMocks);
+  const link = catalogImageUrl(id, source);
+  assert.notEqual(link, catalogImageUrl(id, 'data:image/png;base64,aGVsbG8='));
+  assert.equal(catalogImageUrl(id, 'https://example.test/photo.jpg'), 'https://example.test/photo.jpg');
+  const filtered = [];
+  const query = {
+    select: () => query,
+    eq(...values) { filtered.push(values); return query; },
+    maybeSingle: async () => ({ data: { image_url: source }, error: null }),
+  };
+  const { GET } = load('app/api/items/[id]/image/route.ts', {
+    ...compileMocks,
+    '@/lib/supabase/server': { createAdminClient: () => ({ from: () => query }) },
+  }, { Response, Buffer });
+  const url = new URL(link, 'http://localhost');
+  const result = await GET({ url: url.href }, { params: Promise.resolve({ id }) });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get('Content-Type'), 'image/png');
+  assert.match(result.headers.get('Cache-Control'), /immutable/);
+  assert.equal(result.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()), Buffer.from('iVBORw0KGgo=', 'base64'));
+  assert.deepEqual(filtered, [['id', id], ['is_available', true]]);
+  url.searchParams.set('v', '0'.repeat(24));
+  assert.equal((await GET({ url: url.href }, { params: Promise.resolve({ id }) })).status, 404);
+  const svg = 'data:image/svg+xml;base64,PHN2Zy8+';
+  assert.equal(catalogImageUrl(id, svg), svg);
 });
 
 test('My Page reuses the session profile, including points, without exposing session-only fields', async () => {

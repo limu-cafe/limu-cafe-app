@@ -58,22 +58,56 @@ test('handover acknowledgement is immediately available but any selection change
   await h.click('¥100の精算を記録'); assert.equal(h.calls.length,0);
 });
 
-test('unpaid orders begin collapsed and preserve their safe, scoped review when toggled', async () => {
-  const order=(id,extra={})=>({id:uuid(id),user_id:user.id,total_amount:130,points_used:30,payment_method:'deferred',payment_status:'completed',created_at:'2026-11-20',accounting_ready:true,order_items:[],...extra});
-  const h=fixture('components/admin/OrderBalanceCollection.tsx',{user,orders:[order(20),order(21),order(22,{user_id:uuid(2)}),order(23,{settled_at:'2026-11-20'})],returnTo:'/admin/transactions'});
-  const toggle = () => h.all().find(node => node.type === 'button' && node.props['aria-controls'] === `unpaid-orders-${user.id}`);
+test('collection groups are collapsed until opened and retain their details when closed again', () => {
+  const h = fixture('app/admin/transactions/CollectionDisclosure.tsx', {
+    id: user.id, name: user.name, avatar: null, kinds: '後払い注文・サブスク現金',
+    count: 2, amount: '¥585', disabled: false, children: '支払いの内訳',
+  });
+  const toggle = () => h.all().find(node => node.type === 'button' && node.props['aria-controls'] === `collection-${user.id}`);
+  const panel = () => h.all().find(node => node.props.id === `collection-${user.id}`);
   assert.equal(toggle().props['aria-expanded'], false);
-  assert.match(text(toggle()), /利用者Aの未精算注文2件¥200/);
-  assert.equal(h.all().some(node => text(node) === '全2件の残高精算を確認'), false);
+  assert.ok(text(toggle()).includes('2件¥585'));
+  assert.equal(text(panel()), '');
   toggle().props.onClick();
   assert.equal(toggle().props['aria-expanded'], true);
-  await h.click('全2件の残高精算を確認');
+  assert.equal(text(panel()), '支払いの内訳');
   toggle().props.onClick();
-  assert.equal(h.all().some(node => node.props['aria-label'] === '選択した注文の残高精算'), false);
-  toggle().props.onClick();
-  assert.ok(text(h.render()).includes('選択した2件を残高から精算'));
-  assert.equal(h.button('2件・¥200を残高から精算する').props.disabled,true);
-  assert.equal(h.calls.length,0);
+  assert.equal(panel().props.hidden, true);
+  assert.equal(text(panel()), '支払いの内訳');
+  assert.equal(h.calls.length, 0);
+});
+
+test('the collection list groups mixed payment types by person with net amounts and links a single order directly', () => {
+  const another = { id: uuid(2), name: '利用者B' };
+  const order = (id, member) => ({
+    id: uuid(id), user_id: member.id, user: member, total_amount: 130, points_used: 30,
+    payment_method: 'deferred', payment_status: 'completed', created_at: '2026-11-20',
+  });
+  const subscription = {
+    id: uuid(30), user_id: user.id, user, amount: 500, cash_due_amount: 485, points_used: 0, balance_used: 15,
+    payment_status: 'pending_cash_settlement', payment_method: 'mixed', created_at: '2026-11-22',
+    billing_period_start_at: '2026-11-20', billing_period_end_at: '2026-12-19',
+  };
+  const charge = {
+    id: uuid(31), user_id: user.id, amount: 200, created_at: '2026-11-21',
+    method: 'cash', status: 'approved', is_cash_settled: false,
+  };
+  const h = fixture('app/admin/transactions/TransactionsClient.tsx', {
+    orders: [order(20, user), order(21, another), { ...order(22, user), settled_at: '2026-11-21' }],
+    charges: [charge], settlements: [], subscriptionPayments: [subscription],
+  }, '?state=pending');
+  const groups = h.all().filter(node => node.type?.name === 'CollectionDisclosure');
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].props.name, user.name);
+  assert.equal(groups[0].props.count, 3);
+  assert.equal(groups[0].props.amount, '¥785');
+  assert.equal(groups[0].props.kinds, 'サブスク現金・現金チャージ・後払い注文');
+  assert.equal(groups[0].props.href, undefined);
+  assert.equal(groups[1].props.name, another.name);
+  assert.equal(groups[1].props.count, 1);
+  assert.equal(groups[1].props.amount, '¥100');
+  assert.match(groups[1].props.href, new RegExp(`/admin/orders/${uuid(21)}\\?from=`));
+  assert.equal(h.calls.length, 0);
 });
 
 test('cash ledger/count views expose their inputs directly while a selected historical record stays read-only', () => {

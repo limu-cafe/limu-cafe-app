@@ -3,7 +3,9 @@
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import OrderBalanceCollection from '@/components/admin/OrderBalanceCollection';
-import OrderRecord from '@/components/admin/OrderRecord';
+import OrderRecord, { orderRecordHref } from '@/components/admin/OrderRecord';
+import { orderCashDue } from '@/lib/order-balance-payment';
+import CollectionDisclosure from './CollectionDisclosure';
 import { isPendingCashOrder, isPendingDeferredOrder, type AdminOrder } from '@/lib/admin-objects';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { format } from 'date-fns';
@@ -149,6 +151,49 @@ function ActionButton({
   );
 }
 
+function CashCollectionRecord({
+  title, kind, amount, createdAt, children, actions,
+}: {
+  title: string; kind: string; amount: number; createdAt: string;
+  children?: React.ReactNode; actions: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-gray-800 py-3">
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="wrap-break-word text-sm font-medium text-white">{title}</p>
+        <p className="text-xs text-gray-400">{kind} · {formatDateTime(createdAt)}</p>
+        {children}
+      </div>
+      <p className="shrink-0 font-mono text-sm text-white">{formatMoney(amount)}</p>
+      <div className="flex flex-wrap gap-2">{actions}</div>
+    </div>
+  );
+}
+
+type PendingCollectionRecord =
+  | { kind: 'order'; label: string; amount: number; row: OrderSummary }
+  | { kind: 'charge'; label: string; amount: number; row: ChargeSummary }
+  | { kind: 'subscription'; label: string; amount: number; row: SubscriptionPaymentSummary };
+
+function groupCollectionRecords(records: PendingCollectionRecord[]) {
+  const groups = new Map<string, { id: string; entries: PendingCollectionRecord[]; amount: number }>();
+  for (const entry of records.sort((a, b) => b.row.created_at.localeCompare(a.row.created_at))) {
+    const id = entry.row.user_id;
+    const group = groups.get(id) ?? { id, entries: [], amount: 0 };
+    group.entries.push(entry);
+    group.amount += entry.amount;
+    groups.set(id, group);
+  }
+  return Array.from(groups.values());
+}
+
+function orderCollectionRevision(orders: OrderSummary[], balance?: number) {
+  return JSON.stringify([balance, orders.map((order) => [
+    order.id, order.total_amount, order.points_used, order.payment_status, order.payment_method,
+    order.settled_at, order.accounting_ready, order.cash_confirmed_at, order.settlement_source, order.settlement_id,
+  ])]);
+}
+
 export default function TransactionsClient({
   orders,
   charges,
@@ -182,13 +227,6 @@ export default function TransactionsClient({
     () => orders.filter(isPendingDeferredOrder),
     [orders]
   );
-  const pendingOrderGroups = useMemo(() => {
-    const groups = new Map<string, OrderSummary[]>();
-    for (const order of [...pendingDeferredOrders, ...pendingCashOrders].sort((a,b) => b.created_at.localeCompare(a.created_at))) {
-      groups.set(order.user_id, [...(groups.get(order.user_id) ?? []), order]);
-    }
-    return Array.from(groups, ([userId, rows]) => ({ user: rows[0].user ?? { id: userId, name: '利用者' }, orders: rows }));
-  }, [pendingDeferredOrders, pendingCashOrders]);
   const pendingChargeRequests = useMemo(
     () => charges.filter((charge) => charge.status === 'pending'),
     [charges]
@@ -204,6 +242,15 @@ export default function TransactionsClient({
     () => subscriptionPayments.filter((payment) => payment.payment_status === 'pending_cash_settlement'),
     [subscriptionPayments]
   );
+
+  const collectionGroups = useMemo(() => groupCollectionRecords([
+    ...pendingDeferredOrders.map((row) => ({ kind: 'order' as const, label: '後払い注文', amount: orderCashDue(row), row })),
+    ...pendingCashOrders.map((row) => ({ kind: 'order' as const, label: '現金注文', amount: orderCashDue(row), row })),
+    ...pendingCashCharges.map((row) => ({ kind: 'charge' as const, label: '現金チャージ', amount: row.amount, row })),
+    ...pendingSubscriptionCashPayments.map((row) => ({
+      kind: 'subscription' as const, label: 'サブスク現金', amount: row.cash_due_amount ?? row.amount, row,
+    })),
+  ]), [pendingDeferredOrders, pendingCashOrders, pendingCashCharges, pendingSubscriptionCashPayments]);
 
   const historyEntries = useMemo(() => {
     const normalizedOrders = orders
@@ -322,140 +369,100 @@ export default function TransactionsClient({
           <h2 className="text-sm font-semibold uppercase tracking-[0.16em] text-gray-400">要回収</h2>
         </div>
 
-        {pendingDeferredOrders.length === 0 &&
-        pendingCashOrders.length === 0 &&
-        pendingCashCharges.length === 0 &&
-        pendingSubscriptionCashPayments.length === 0 ? (
-          <div className="rounded-2xl border border-gray-800 bg-gray-900 px-5 py-10 text-center text-sm text-gray-500">
+        {collectionGroups.length === 0 ? (
+          <div className="rounded-xl border border-gray-800 bg-gray-900 px-5 py-8 text-center text-sm text-gray-400">
             要回収の取引はありません
           </div>
         ) : (
-          <div className="space-y-3">
-            {pendingOrderGroups.map(group => <OrderBalanceCollection key={`${group.user.id}:${group.user.balance}:${group.orders.map(o=>`${o.id}:${o.total_amount}:${o.points_used}:${o.payment_status}:${o.payment_method}:${o.settled_at}:${o.accounting_ready}:${o.cash_confirmed_at}:${o.settlement_source}:${o.settlement_id}`).join(',')}`} user={group.user} orders={group.orders} returnTo={pageHref(page)} disabled={Boolean(loading) || batchBusy} onBusyChange={setBatchBusy}/>)}
+          <div className="space-y-2">
+            {collectionGroups.map((group) => {
+              const member = group.entries.find(({ row }) => row.user?.id === group.id)?.row.user;
+              const user = member ?? { id: group.id, name: '不明なユーザー' };
+              const orderRows = group.entries.flatMap((entry) => entry.kind === 'order' ? [entry.row] : []);
+              const balance = orderRows.find((row) => row.user?.id === group.id && typeof row.user.balance === 'number')?.user?.balance;
+              const orderUser = { ...user, balance };
+              const disabled = Boolean(loading) || batchBusy;
+              const returnTo = pageHref(page);
+              const singleOrder = group.entries.length === 1 ? orderRows[0] : undefined;
 
-            {pendingCashCharges.map((charge) => (
-              <div key={charge.id} className="rounded-2xl border border-gray-800 bg-gray-900 px-4 py-4">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="min-w-0 space-y-2">
-                    <div className="flex items-center gap-3">
-                      <Avatar user={charge.user} />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link prefetch={false} href={`/admin/users?user=${charge.user_id}`} className="font-medium text-sky-300 underline underline-offset-4">{charge.user?.name ?? '不明なユーザー'}</Link>
-                          <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-300">
-                            現金チャージ
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-500">{formatDateTime(charge.created_at)}</p>
-                      </div>
-                    </div>
-                    {charge.note && <p className="text-sm text-gray-400">{charge.note}</p>}
-                  </div>
-                  <div className="space-y-3 lg:text-right">
-                    <p className="font-display text-2xl font-bold text-white">{formatMoney(charge.amount)}</p>
-                    <div className="flex flex-wrap gap-2 lg:justify-end">
-                      <ActionButton
-                        tone="success"
-                        disabled={Boolean(loading) || batchBusy}
-                        onClick={() =>
-                          runAction({
-                            key: `charge-settle:${charge.id}`,
-                            request: () => fetch(`/api/admin/charge/${charge.id}/cash-settlement`, { method: 'POST' }),
-                            success: '精算済みにしました',
-                            confirmMessage: 'この現金チャージを精算済みにしますか？',
-                          })
-                        }
-                      >
-                        精算完了
-                      </ActionButton>
-                      <ActionButton
-                        tone="danger"
-                        disabled={Boolean(loading) || batchBusy}
-                        onClick={() =>
-                          runAction({
-                            key: `charge-refund:${charge.id}`,
-                            request: () => fetch(`/api/admin/charge/${charge.id}/refund`, { method: 'POST' }),
-                            success: '返金しました',
-                            confirmMessage: 'この現金チャージを返金しますか？',
-                          })
-                        }
-                      >
-                        返金
-                      </ActionButton>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
+              return (
+                <CollectionDisclosure
+                  key={group.id}
+                  id={group.id}
+                  name={user.name}
+                  avatar={<Avatar user={member} />}
+                  count={group.entries.length}
+                  kinds={Array.from(new Set(group.entries.map((entry) => entry.label))).join('・')}
+                  amount={formatMoney(group.amount)}
+                  href={singleOrder ? orderRecordHref(singleOrder.id, returnTo) : undefined}
+                  disabled={disabled}
+                >
+                  {orderRows.length > 0 ? (
+                    <OrderBalanceCollection
+                      key={orderCollectionRevision(orderRows, orderUser.balance)}
+                      user={orderUser}
+                      orders={orderRows}
+                      returnTo={returnTo}
+                      disabled={disabled}
+                      onBusyChange={setBatchBusy}
+                    />
+                  ) : (
+                    <Link prefetch={false} href={`/admin/users?user=${group.id}`} className="inline-block text-sm text-sky-300 underline underline-offset-4">
+                      利用者の詳細
+                    </Link>
+                  )}
+                  {group.entries.map((entry) => {
+                    if (entry.kind === 'order') return null;
+                    if (entry.kind === 'charge') {
+                      const charge = entry.row;
+                      return (
+                        <CashCollectionRecord key={`charge:${charge.id}`} title={charge.note || entry.label} kind={entry.label}
+                          amount={entry.amount} createdAt={charge.created_at} actions={<>
+                            <ActionButton tone="success" disabled={disabled} onClick={() => runAction({
+                              key: `charge-settle:${charge.id}`,
+                              request: () => fetch(`/api/admin/charge/${charge.id}/cash-settlement`, { method: 'POST' }),
+                              success: '精算済みにしました',
+                              confirmMessage: 'この現金チャージを精算済みにしますか？',
+                            })}>精算完了</ActionButton>
+                            <ActionButton tone="danger" disabled={disabled} onClick={() => runAction({
+                              key: `charge-refund:${charge.id}`,
+                              request: () => fetch(`/api/admin/charge/${charge.id}/refund`, { method: 'POST' }),
+                              success: '返金しました',
+                              confirmMessage: 'この現金チャージを返金しますか？',
+                            })}>返金</ActionButton>
+                          </>} />
+                      );
+                    }
 
-            {pendingSubscriptionCashPayments.map((payment) => (
-              <div key={payment.id} className="rounded-2xl border border-gray-800 bg-gray-900 px-4 py-4">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                  <div className="min-w-0 space-y-2">
-                    <div className="flex items-center gap-3">
-                      <Avatar user={payment.user} />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link prefetch={false} href={`/admin/users?user=${payment.user_id}`} className="font-medium text-sky-300 underline underline-offset-4">{payment.user?.name ?? '不明なユーザー'}</Link>
-                          <span className="rounded-full bg-purple-500/10 px-2 py-0.5 text-[11px] font-medium text-purple-300">
-                            サブスク現金
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-500">{formatDateTime(payment.created_at)}</p>
-                      </div>
-                    </div>
-                    <p className="text-sm text-gray-300">
-                      {payment.subscription_product?.name ?? 'サブスク'} /{' '}
-                      {payment.billing_period_start_at.slice(0, 10)} - {payment.billing_period_end_at.slice(0, 10)}
-                    </p>
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      {payment.points_used > 0 && (
-                        <span className="rounded-full bg-matcha/10 px-2.5 py-1 text-matcha-dark">
-                          ポイント {payment.points_used}pt
-                        </span>
-                      )}
-                      {payment.balance_used > 0 && (
-                        <span className="rounded-full bg-sky-100 px-2.5 py-1 text-sky-700">
-                          残高 ¥{payment.balance_used.toLocaleString()}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="space-y-3 lg:text-right">
-                    <p className="font-display text-2xl font-bold text-white">
-                      {formatMoney(payment.cash_due_amount || payment.amount)}
-                    </p>
-                    <div className="flex flex-wrap gap-2 lg:justify-end">
-                      <ActionButton
-                        tone="success"
-                        disabled={Boolean(loading) || batchBusy}
-                        onClick={() =>
-                          runAction({
+                    const payment = entry.row;
+                    return (
+                      <CashCollectionRecord key={`subscription:${payment.id}`} title={payment.subscription_product?.name ?? 'サブスク'}
+                        kind={entry.label} amount={entry.amount} createdAt={payment.created_at} actions={<>
+                          <ActionButton tone="success" disabled={disabled} onClick={() => runAction({
                             key: `subscription-settle:${payment.id}`,
-                            request: () =>
-                              fetch(`/api/admin/subscription-payments/${payment.id}/cash-settlement`, {
-                                method: 'POST',
-                              }),
+                            request: () => fetch(`/api/admin/subscription-payments/${payment.id}/cash-settlement`, { method: 'POST' }),
                             success: '精算済みにしました',
                             confirmMessage: 'このサブスク現金支払を精算済みにしますか？',
-                          })
-                        }
-                      >
-                        精算完了
-                      </ActionButton>
-                      <ActionButton
-                        tone="danger"
-                        disabled={Boolean(loading) || batchBusy}
-                        onClick={() => requestSubscriptionPaymentCancel(payment)}
-                      >
-                        支払取消
-                      </ActionButton>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-
+                          })}>精算完了</ActionButton>
+                          <ActionButton tone="danger" disabled={disabled} onClick={() => requestSubscriptionPaymentCancel(payment)}>
+                            支払取消
+                          </ActionButton>
+                        </>}>
+                        <p className="text-xs text-gray-400">
+                          {payment.billing_period_start_at.slice(0, 10)} – {payment.billing_period_end_at.slice(0, 10)}
+                        </p>
+                        {(payment.points_used > 0 || payment.balance_used > 0) && (
+                          <p className="text-xs text-gray-400">
+                            {payment.points_used > 0 && <span className="mr-3">ポイント {payment.points_used}pt</span>}
+                            {payment.balance_used > 0 && <span>残高 {formatMoney(payment.balance_used)}</span>}
+                          </p>
+                        )}
+                      </CashCollectionRecord>
+                    );
+                  })}
+                </CollectionDisclosure>
+              );
+            })}
           </div>
         )}
       </section>
