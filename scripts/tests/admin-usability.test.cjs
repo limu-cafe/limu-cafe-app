@@ -106,3 +106,41 @@ test('the product page reuses the authenticated profile for the navbar, with one
   await content.type(content.props);
   assert.equal(profileReads, 1); assert.equal(authReads, 1);
 });
+
+test('My Page reuses the session profile, including points, without exposing session-only fields', async () => {
+  const mockProfile = {
+    name: '架空会員', email: 'member@example.test', avatar_url: 'avatar',
+    balance: 1200, deferred_balance: 160, points_balance: 20,
+    is_approved: true, slack_user_id: 'fixture-slack-user',
+  };
+  let sessions = 0;
+  const tables = [];
+  const query = {
+    select: () => query, eq: () => query, order: () => query, limit: () => query,
+    then: resolve => resolve({ data: [], error: null }),
+  };
+  const page = await load('app/mypage/page.tsx', {
+    react: { Suspense: 'suspense' },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@/lib/member-session': { requireMemberPageSession: async () => {
+      sessions++;
+      return { user: { id: 'fixture-user' }, profile: mockProfile };
+    } },
+    '@/lib/supabase/server': { createAdminClient: () => ({ from: table => {
+      tables.push(table);
+      return query;
+    } }) },
+    '@/components/layout/UserLayout': { default: 'user-layout' },
+    '@/components/user/DeferredDataPlaceholder': { default: 'placeholder' },
+    './MyPageClient': { default: 'my-page' },
+  }).default();
+
+  assert.equal(page.props.initialUser.balance, 1200);
+  const content = nodes(page).find(node => typeof node.type === 'function');
+  const rendered = await content.type(content.props);
+  assert.equal(rendered.props.profile.points_balance, 20);
+  assert.equal(rendered.props.profile.deferred_balance, 160);
+  assert.equal(rendered.props.profile.slack_user_id, undefined);
+  assert.equal(sessions, 1);
+  assert.deepEqual(tables, ['favorite_items', 'legacy_transfer_requests']);
+});
