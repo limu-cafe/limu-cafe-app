@@ -14,17 +14,31 @@ export default function OrderDetailClient({ order, returnTo, balancePayment }: {
   const [loading, setLoading] = useState<string | null>(null);
   const actions = orderActions(order);
   const [balanceBusy, setBalanceBusy] = useState(false);
+  const [stockAction, setStockAction] = useState<{ action: typeof actions[number]; restoreStock: boolean | null } | null>(null);
   const returnLabel = returnTo.startsWith('/admin/cashbox') ? '金庫の出納記録へ戻る' : returnTo.startsWith('/admin/users') ? '利用者の詳細へ戻る' : returnTo.startsWith('/admin/items') ? '商品の詳細へ戻る' : '取引一覧へ戻る';
-  const act = async (action: typeof actions[number]) => {
+  const act = async (action: typeof actions[number], restoreStock?: boolean) => {
     if (busy.current || balanceBusy) return;
-    if (!confirm(`${order.user?.name ?? '利用者'} の ${recordDate(order.created_at)} の注文（${money(order.total_amount)}）を「${action.label}」にしますか？`)) return;
+    if (restoreStock === undefined) {
+      if (action.id === 'refund' || action.id === 'cancel') {
+        setStockAction({ action, restoreStock: null });
+        return;
+      }
+      if (!confirm(`${order.user?.name ?? '利用者'} の ${recordDate(order.created_at)} の注文（${money(order.total_amount)}）を「${action.label}」にしますか？`)) return;
+    }
     busy.current = true;
     setLoading(action.id);
     try {
-      const response = await fetch(action.endpoint, { method: action.method });
+      const response = await fetch(action.endpoint, {
+        method: action.method,
+        ...(restoreStock === undefined ? {} : {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ restore_stock: restoreStock }),
+        }),
+      });
       const payload = await response.json().catch(() => null);
       if (!response.ok) throw new Error(payload?.error ?? '更新に失敗しました');
       toast.success(action.success);
+      setStockAction(null);
       router.refresh();
     } catch (error: any) { toast.error(error.message); }
     finally { busy.current = false; setLoading(null); }
@@ -40,5 +54,36 @@ export default function OrderDetailClient({ order, returnTo, balancePayment }: {
     </section>
     {balancePayment && <section className="rounded-2xl border border-gray-800 bg-gray-900 p-5" aria-label="残高精算の記録"><h2 className="font-semibold text-white">残高精算の記録</h2><p className="mt-2 text-sm text-gray-300">{recordDate(balancePayment.created_at)} · {money(balancePayment.amount)}を残高から精算</p><p className="mt-2 text-sm text-gray-400">元の支払い方法：{paymentLabel(balancePayment.original_payment_method)} · 当時の残高：{money(balancePayment.balance_before)} → {money(balancePayment.balance_after)}</p><p className="mt-2 whitespace-pre-wrap wrap-break-word text-sm text-gray-300">理由：{balancePayment.reason}</p></section>}
     <section className="rounded-2xl border border-gray-800 bg-gray-900 p-5" aria-label="この注文の操作"><h2 className="font-semibold text-white">この注文の操作</h2><p className="mt-2 text-sm text-gray-400">注文内容と実際の受領状況を確認してから操作してください。</p><div className="mt-4 flex flex-wrap gap-3">{actions.map((action) => <button key={action.id} type="button" disabled={Boolean(loading) || balanceBusy} onClick={() => act(action)} className={`rounded-xl px-4 py-3 text-sm disabled:opacity-40 ${action.danger ? 'border border-red-900 text-red-300 hover:bg-red-500/10' : 'bg-white text-gray-950 hover:bg-gray-200'}`}>{loading === action.id ? '処理中…' : action.label}</button>)}</div><OrderBalancePayment key={`${order.id}:${order.user?.balance}:${order.payment_method}:${order.payment_status}:${order.settled_at ?? ''}`} order={order} disabled={Boolean(loading)} onBusyChange={setBalanceBusy}/>{actions.length === 0 && <p className="mt-3 text-sm text-gray-400">この状態の注文に対する操作はありません。</p>}</section>
+    {stockAction && actions.some(({ id }) => id === stockAction.action.id) && (
+      <form
+        className="space-y-4 rounded-2xl border border-gray-800 bg-gray-900 p-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (stockAction.restoreStock !== null) void act(stockAction.action, stockAction.restoreStock);
+        }}
+      >
+        <fieldset disabled={Boolean(loading) || balanceBusy} className="space-y-2">
+          <legend className="mb-2 font-semibold text-white">{stockAction.action.label}時の在庫</legend>
+          {[true, false].map((restoreStock) => (
+            <label key={String(restoreStock)} className="flex items-center gap-2 text-sm text-gray-200">
+              <input
+                type="radio"
+                name="restore-stock"
+                checked={stockAction.restoreStock === restoreStock}
+                onChange={() => setStockAction({ ...stockAction, restoreStock })}
+                required
+              />
+              {restoreStock ? '在庫を戻す' : '在庫を戻さない'}
+            </label>
+          ))}
+        </fieldset>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" disabled={Boolean(loading)} onClick={() => setStockAction(null)} className="rounded-xl border border-gray-700 px-4 py-2 text-sm text-gray-200 disabled:opacity-40">戻る</button>
+          <button type="submit" disabled={stockAction.restoreStock === null || Boolean(loading) || balanceBusy} className="rounded-xl bg-red-500/15 px-4 py-2 text-sm text-red-300 disabled:opacity-40">
+            {loading === stockAction.action.id ? '処理中…' : `${stockAction.action.label}を確定する`}
+          </button>
+        </div>
+      </form>
+    )}
   </div>;
 }

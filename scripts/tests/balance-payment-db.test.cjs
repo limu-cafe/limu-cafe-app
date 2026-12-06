@@ -44,6 +44,7 @@ test('order wallet payment and cash collection preserve the financial ledger', {
   const pointSql = fs.readFileSync(path.join(dir,'022_subscriptions.sql'),'utf8');
   await db.exec(pointSql.slice(pointSql.indexOf('create or replace function public.record_point_transaction(')).split('$$ language plpgsql;')[0]+'$$ language plpgsql;');
   await db.exec(fs.readFileSync(path.join(dir,'023_unlimited_stock_items.sql'),'utf8'));
+  await db.exec(fs.readFileSync(path.join(dir,'20261206000000_order_reversal_stock_choice.sql'),'utf8'));
   const pay = async (amount=130,balance=1000) => (await db.query("SELECT public.admin_pay_order_from_balance($1,$3,$4,$2,'本人に確認済み') AS r",[order,admin,amount,balance])).rows[0].r;
   const cash = async (kind='deferred_order',reverse=false) => (await db.query('SELECT public.record_cash_collection($1,$2,$3,$4) AS r',[kind,kind==='cash_charge'?charge:order,reverse,admin])).rows[0].r;
   const collect = async (amount=1130,method='cash') => (await db.query("SELECT public.complete_deferred_collection($1,$2,$3,'2026-01-01','2026-10-17',$4) AS r",[user,amount,method,admin])).rows[0].r;
@@ -134,6 +135,39 @@ test('order wallet payment and cash collection preserve the financial ledger', {
     await fails(()=>db.query(`SELECT public.${operation}($1,$2)`,[order,admin])); await fails(()=>pay(100));
     assert.equal((await db.query('SELECT count(*)::int AS n FROM cashbox_entries')).rows[0].n,0);
   });
+  for (const [operation, status] of [['refund_order', 'refunded'], ['cancel_non_card_order', 'cancelled']]) {
+    for (const restoreStock of [false, true]) {
+      await isolated(`${operation} returns money and points with restore_stock=${restoreStock}`, async () => {
+        const unlimitedItem = ids[6];
+        await db.query('INSERT INTO items VALUES ($1, $2, 20, true)', [unlimitedItem, 'unlimited']);
+        await db.query('INSERT INTO order_items (order_id, item_id, quantity) VALUES ($1, $2, 3)', [order, unlimitedItem]);
+        await db.exec('UPDATE orders SET points_used=30; UPDATE users SET deferred_balance=1100');
+        await pay(100);
+
+        const reverse = (choice) => db.query(`SELECT public.${operation}($1, $2, $3)`, [order, admin, choice]);
+        for (const role of ['anon', 'authenticated']) {
+          const { rows: [privileges] } = await db.query(
+            'SELECT has_function_privilege($1, $2, $3) AS can_execute',
+            [role, `public.${operation}(uuid,uuid,boolean)`, 'EXECUTE'],
+          );
+          assert.equal(privileges.can_execute, false);
+        }
+        await db.exec('SET LOCAL ROLE service_role');
+        await fails(() => reverse(null), '22023');
+        await reverse(restoreStock);
+        await fails(() => reverse(!restoreStock));
+
+        assert.deepEqual(await profile(), { balance: 1000, deferred_balance: 1000, points_balance: 60 });
+        assert.equal((await db.query('SELECT payment_status FROM orders')).rows[0].payment_status, status);
+        assert.deepEqual((await db.query('SELECT stock FROM items ORDER BY id')).rows, [
+          { stock: restoreStock ? 13 : 12 },
+          { stock: 20 },
+        ]);
+        assert.deepEqual((await db.query('SELECT item_id, change_amount, reason, created_by FROM stock_history')).rows,
+          restoreStock ? [{ item_id: item, change_amount: 1, reason: 'adjustment', created_by: admin }] : []);
+      });
+    }
+  }
   await isolated('compatibility wallet additions/subtractions preserve the order payment instead of overwriting snapshots',async()=>{
     await pay(); await db.query('SELECT public.add_user_wallet_balance($1,100)',[user]);
     await db.query('SELECT public.adjust_wallet_balances($1,50,50)',[user]);
