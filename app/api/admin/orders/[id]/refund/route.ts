@@ -5,7 +5,7 @@ import { requireAdminSession } from '@/lib/admin-session';
 import { logAdminAction } from '@/lib/admin-audit';
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params: pendingParams }: { params: Promise<{ id: string }> }
 ) {
   const params = await pendingParams;
@@ -13,6 +13,12 @@ export async function POST(
   if (!adminSession.user) {
     return NextResponse.json({ error: adminSession.error }, { status: adminSession.status });
   }
+
+  const body = await request.json().catch(() => null);
+  if (typeof body?.restore_stock !== 'boolean') {
+    return NextResponse.json({ error: '在庫を戻すか選択してください' }, { status: 400 });
+  }
+  const restoreStock = body.restore_stock;
 
   const supabase = createAdminClient();
 
@@ -29,6 +35,7 @@ export async function POST(
   const { error: refundError } = await supabase.rpc('refund_order', {
     p_order_id: params.id,
     p_actor_id: adminSession.user.id,
+    p_restore_stock: restoreStock,
   });
 
   if (refundError) {
@@ -46,6 +53,7 @@ export async function POST(
       payment_method: order.payment_method,
       previous_status: order.payment_status,
       amount: order.total_amount,
+      restore_stock: restoreStock,
     },
   });
 

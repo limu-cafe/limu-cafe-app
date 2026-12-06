@@ -199,6 +199,88 @@ test('order details submit the selected order once; failure retains an actionabl
   assert.ok(nodes(render()).find((node) => node.type === 'button' && node.props.children === '現金を受領' && !node.props.disabled));
 });
 
+test('order details require a stock choice before submitting an order reversal', async () => {
+  let cursor = 0;
+  const hooks = [];
+  const calls = [];
+  const react = {
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in hooks)) hooks[i] = initial;
+      return [hooks[i], (value) => { hooks[i] = value; }];
+    },
+    useRef(initial) {
+      const i = cursor++;
+      return hooks[i] ??= { current: initial };
+    },
+  };
+  const jsx = (type, props) => ({ type, props });
+  const Detail = load('app/admin/orders/[id]/OrderDetailClient.tsx', {
+    react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'next/link': { default: 'link' },
+    'next/navigation': { useRouter: () => ({ refresh() {} }) },
+    'react-hot-toast': { default: { success() {}, error() {} } },
+  }, {
+    fetch: async (url, options) => {
+      calls.push({ url, body: JSON.parse(options.body) });
+      return { ok: false, json: async () => ({ error: 'conflict' }) };
+    },
+  }).default;
+  const order = { id: orderId, user_id: userId, total_amount: 130, payment_method: 'balance', payment_status: 'completed', created_at: '2026-10-16' };
+  const nodes = (node) => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(nodes) : [node, ...nodes(node.props?.children)];
+  const render = () => { cursor = 0; return nodes(Detail({ order, returnTo: '/admin/transactions' })); };
+  const submit = () => render().find((node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  render().find((node) => node.type === 'button' && node.props.children === '返金').props.onClick();
+  assert.equal(render().find((node) => node.props?.type === 'submit').props.disabled, true);
+  submit();
+  assert.equal(calls.length, 0);
+  const choices = render().filter((node) => node.props?.name === 'restore-stock');
+  assert.ok(choices.every((node) => !node.props.checked));
+  choices[1].props.onChange();
+  submit();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [{ url: `/api/admin/orders/${orderId}/refund`, body: { restore_stock: false } }]);
+  assert.equal(render().filter((node) => node.props?.name === 'restore-stock')[1].props.checked, true);
+});
+
+test('order reversal APIs require an explicit stock choice and forward both boolean values', async () => {
+  for (const [action, rpcName] of [['refund', 'refund_order'], ['cancel', 'cancel_non_card_order']]) {
+    const calls = [];
+    const audits = [];
+    const order = { id: orderId, user_id: userId, total_amount: 130, payment_method: 'balance', payment_status: 'completed' };
+    const db = {
+      from() {
+        return { select: () => ({ eq: () => ({ single: async () => ({ data: order }) }) }) };
+      },
+      async rpc(name, params) {
+        calls.push({ name, params });
+        return { error: null };
+      },
+    };
+    const { POST } = load(`app/api/admin/orders/[id]/${action}/route.ts`, {
+      'next/server': { NextResponse: { json: (body, options) => ({ body, status: options?.status ?? 200 }) } },
+      'next/cache': { revalidatePath() {} },
+      '@/lib/supabase/server': { createAdminClient: () => db },
+      '@/lib/admin-session': { requireAdminSession: async () => ({ user: { id: userId } }) },
+      '@/lib/admin-audit': { logAdminAction: async (_db, record) => audits.push(record.metadata) },
+    });
+    const send = (body) => POST(new Request('https://test.invalid', { method: 'POST', body }), {
+      params: Promise.resolve({ id: orderId }),
+    });
+    for (const body of [undefined, '{', '{}', '{"restore_stock":"false"}', '{"restore_stock":null}']) {
+      assert.equal((await send(body)).status, 400);
+    }
+    assert.equal(calls.length, 0);
+    for (const restoreStock of [false, true]) {
+      assert.equal((await send(JSON.stringify({ restore_stock: restoreStock }))).status, 200);
+      assert.deepEqual(plain(calls.at(-1)), {
+        name: rpcName,
+        params: { p_order_id: orderId, p_actor_id: userId, p_restore_stock: restoreStock },
+      });
+      assert.equal(audits.at(-1).restore_stock, restoreStock);
+    }
+  }
+});
+
 test('point adjustment reviews the selected person before sending; duplicate confirmation and failure cannot apply twice or report success', async () => {
   let cursor=0, calls=0, refreshes=0, successes=0, errors=0, ok=false;
   const hooks=[],jsx=(type,props)=>({type,props});
