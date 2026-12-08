@@ -227,7 +227,7 @@ test('create_immediate_charge is atomic, idempotent, and locked down in PostgreS
     assert.equal(first.ok, true);
     assert.equal(first.balance, 1500);
     assert.equal(first.deferred_balance, 1000);
-    assert.equal(first.reward_points, 10);
+    assert.equal(first.reward_points, 0);
     assert.equal(first.replayed, undefined);
 
     const afterFirst = await snapshot();
@@ -257,23 +257,23 @@ test('create_immediate_charge is atomic, idempotent, and locked down in PostgreS
 
   await isolated('mid-transaction failure leaves no charge_requests, balance change, or charge_operations row', async () => {
     await db.exec(`
-      create function public.fail_point_insert() returns trigger language plpgsql as $$
+      create function public.fail_charge_op_finalize() returns trigger language plpgsql as $$
       begin
-        raise exception 'injected point failure';
+        raise exception 'injected finalize failure';
       end;
       $$;
-      create trigger fail_point_insert_trigger before insert on public.point_transactions
-        for each row execute function public.fail_point_insert();
+      create trigger fail_charge_op_finalize_trigger before update on public.charge_operations
+        for each row execute function public.fail_charge_op_finalize();
     `);
 
     const before = await snapshot();
     await db.exec('set local role service_role');
     await db.exec('savepoint failed_charge');
-    await assert.rejects(() => charge(user, 1000, 'cash', reqId1), /injected point failure/);
+    await assert.rejects(() => charge(user, 1000, 'cash', reqId1), /injected finalize failure/);
     await db.exec('rollback to savepoint failed_charge');
     assert.deepEqual(await snapshot(), before);
 
-    await db.exec('reset role; drop trigger fail_point_insert_trigger on public.point_transactions; set local role service_role;');
+    await db.exec('reset role; drop trigger fail_charge_op_finalize_trigger on public.charge_operations; set local role service_role;');
     const retried = await charge(user, 1000, 'cash', reqId1);
     assert.equal(retried.ok, true);
     assert.equal(retried.balance, 1500);
