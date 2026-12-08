@@ -134,8 +134,8 @@ begin
 end;
 $$;
 
-revoke all on function public.refund_order(uuid, uuid, boolean) from public, anon, authenticated;
-grant execute on function public.refund_order(uuid, uuid, boolean) to service_role;
+revoke all on function public.refund_order(uuid, uuid, boolean), public.refund_order(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.refund_order(uuid, uuid, boolean), public.refund_order(uuid, uuid) to service_role;
 
 create or replace function public.cancel_non_card_order(
   p_order_id uuid,
@@ -255,5 +255,7 @@ begin
 end;
 $$;
 
-revoke all on function public.cancel_non_card_order(uuid, uuid, boolean) from public, anon, authenticated;
-grant execute on function public.cancel_non_card_order(uuid, uuid, boolean) to service_role;
+revoke all on function public.cancel_non_card_order(uuid, uuid, boolean), public.cancel_non_card_order(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.cancel_non_card_order(uuid, uuid, boolean), public.cancel_non_card_order(uuid, uuid) to service_role;
+
+notify pgrst, 'reload schema';
