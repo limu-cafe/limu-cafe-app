@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import OrderBalanceCollection from '@/components/admin/OrderBalanceCollection';
+import SubscriptionBalancePayment from '@/components/SubscriptionBalancePayment';
 import OrderRecord from '@/components/admin/OrderRecord';
 import { isPendingCashOrder, isPendingDeferredOrder, type AdminOrder } from '@/lib/admin-objects';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -14,6 +15,7 @@ type UserSummary = {
   id: string;
   name: string;
   avatar_url?: string | null;
+  balance?: number;
 };
 
 type OrderSummary = AdminOrder;
@@ -63,6 +65,7 @@ type SubscriptionPaymentSummary = {
     id: string;
     name: string;
     english_name?: string | null;
+    balance_enabled?: boolean;
   } | null;
   user_subscription?: {
     status: string;
@@ -426,6 +429,19 @@ export default function TransactionsClient({
                       {formatMoney(payment.cash_due_amount || payment.amount)}
                     </p>
                     <div className="flex flex-wrap gap-2 lg:justify-end">
+                      {payment.subscription_product?.balance_enabled && payment.user &&
+                        typeof payment.user.balance === 'number' && payment.cash_due_amount > 0 && (
+                        <SubscriptionBalancePayment
+                          paymentId={payment.id}
+                          title={payment.subscription_product.name}
+                          period={`${payment.billing_period_start_at.slice(0, 10)} – ${payment.billing_period_end_at.slice(0, 10)}`}
+                          amount={payment.cash_due_amount}
+                          balance={payment.user.balance}
+                          admin={{ memberName: payment.user.name }}
+                          disabled={Boolean(loading) || batchBusy}
+                          onBusyChange={setBatchBusy}
+                        />
+                      )}
                       <ActionButton
                         tone="success"
                         disabled={Boolean(loading) || batchBusy}
@@ -437,11 +453,11 @@ export default function TransactionsClient({
                                 method: 'POST',
                               }),
                             success: '精算済みにしました',
-                            confirmMessage: 'このサブスク現金支払を精算済みにしますか？',
+                            confirmMessage: `${payment.subscription_product?.name ?? 'サブスク'}の現金${formatMoney(payment.cash_due_amount)}を受け取りましたか？`,
                           })
                         }
                       >
-                        精算完了
+                        現金を受領
                       </ActionButton>
                       <ActionButton
                         tone="danger"

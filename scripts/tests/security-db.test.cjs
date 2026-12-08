@@ -4,7 +4,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { PGlite } = require('@electric-sql/pglite');
 const dir = path.resolve(__dirname, '../../supabase/migrations');
-const [user, other, admin, item, unlimited] = Array.from({ length: 5 }, (_, i) => `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`);
+const [user, other, admin, item, unlimited, product, contract] = Array.from({ length: 7 }, (_, i) => `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`);
 
 test('full schema security migration and checkout on isolated PostgreSQL', async t => {
   const db = new PGlite(); t.after(() => db.close());
@@ -29,6 +29,10 @@ test('full schema security migration and checkout on isolated PostgreSQL', async
       ('${user}','利用者',1000,80,'member',true),('${other}','別の利用者',1000,0,'member',true),('${admin}','管理者',0,0,'admin',true);
     update users set slack_user_id='U_'||id::text;
     insert into items(id,name,price,stock,is_unlimited_stock) values ('${item}','お茶',130,10,false),('${unlimited}','コーヒー',200,0,true);
+    insert into subscription_products(id,name,price,billing_interval_count,billing_interval_unit)
+    values ('${product}','コーヒー',500,1,'month');
+    insert into user_subscriptions(id,user_id,subscription_product_id,status,billing_anchor_at,end_month)
+    values ('${contract}','${user}','${product}','active','2026-12-08','2027-03-01');
   `);
   const snapshot = async () => (await db.query(`select jsonb_build_object(
     'users',(select jsonb_agg(to_jsonb(t) order by id) from users t),
@@ -36,7 +40,11 @@ test('full schema security migration and checkout on isolated PostgreSQL', async
     'orders',(select jsonb_agg(to_jsonb(t) order by id) from orders t),
     'lines',(select jsonb_agg(to_jsonb(t) order by id) from order_items t),
     'stock',(select jsonb_agg(to_jsonb(t) order by id) from stock_history t),
-    'points',(select jsonb_agg(to_jsonb(t) order by id) from point_transactions t)) as state`)).rows[0].state;
+    'points',(select jsonb_agg(to_jsonb(t) order by id) from point_transactions t),
+    'bills',(select jsonb_agg(to_jsonb(t) order by id) from subscription_payments t),
+    'contracts',(select jsonb_agg(to_jsonb(t) order by id) from user_subscriptions t),
+    'cashbox',(select jsonb_agg(to_jsonb(t) order by id) from cashbox_entries t),
+    'audit',(select jsonb_agg(to_jsonb(t) order by id) from admin_audit_logs t)) as state`)).rows[0].state;
   const checkout = async (patch = {}) => {
     const p = { items: [{ item_id: item, quantity: 2 }], total: 260, method: 'balance', deferred: null, points: 0, ...patch };
     return (await db.query('select public.checkout_order($1,$2,$3,$4,$5,$6) as r', [user, JSON.stringify(p.items), p.total, p.method, p.deferred, p.points])).rows[0].r;
@@ -136,5 +144,99 @@ test('full schema security migration and checkout on isolated PostgreSQL', async
     await db.exec('set local role service_role');
     await db.query('select public.apply_immediate_charge_to_deferred($1,1000)',[user]);
     assert.deepEqual((await db.query('select balance,deferred_balance from users where id=$1',[user])).rows[0],{balance:2000,deferred_balance:1000});
+  });
+
+  const rpc = async (name, args) => (await db.query(
+    `select public.${name}(${args.map((_, index) => '$' + (index + 1)).join(',')}) as result`, args
+  )).rows[0].result;
+  const bill = (points = 30, balance = 100) => rpc('post_subscription_bill', [
+    contract, user, '2026-12-08', '2027-01-07T23:59:59.999Z', '2026-12-08', '2027-01-08',
+    500, points || balance ? 'mixed' : 'cash', points, balance, 500 - points - balance,
+  ]);
+  const payBill = (id, { amount = 370, balance = 900, actor = user, reason = null } = {}) =>
+    rpc('pay_subscription_from_balance', [id, actor, amount, balance, reason]);
+  const cashBill = (id, reverse = false) => rpc('record_subscription_cash_collection', [id, admin, reverse]);
+  const cancelBill = (id) => rpc('cancel_subscription_payment', [id, admin]);
+  const wallet = async () => (await db.query(
+    'select balance, points_balance, deferred_balance from users where id=$1', [user]
+  )).rows[0];
+
+  await isolated('a subscription charge and its funding are atomic and retries cannot bill the same period twice', async () => {
+    await db.query('update users set balance=20 where id=$1', [user]);
+    await db.exec('set local role service_role');
+    await rejectsWithoutWrites(() => bill(), 'P0001');
+    await db.query('update users set balance=1000 where id=$1', [user]);
+    const payment = await bill();
+    assert.equal(payment.cash_due_amount, 370);
+    assert.equal(payment.payment_status, 'pending_cash_settlement');
+    assert.equal((await bill()).id, payment.id);
+    assert.deepEqual(await wallet(), { balance: 900, points_balance: 50, deferred_balance: 0 });
+  });
+
+  await isolated('a member pays only the outstanding subscription amount and cancellation refunds the combined funding once', async () => {
+    await db.exec('set local role service_role');
+    const payment = await bill();
+    await rpc('apply_immediate_charge_to_deferred', [user, 1000]);
+    await rejectsWithoutWrites(() => payBill(payment.id, { actor: other, balance: 1900 }), 'P0002');
+    await rejectsWithoutWrites(() => payBill(payment.id, { amount: 500, balance: 1900 }), 'P0001');
+    await rejectsWithoutWrites(() => payBill(payment.id, { balance: 1910 }), 'P0001');
+    await rejectsWithoutWrites(() => cancelBill(payment.id), 'P0001');
+    const result = await payBill(payment.id, { balance: 1900 });
+    assert.equal(result.balance, 1530);
+    assert.equal(result.balance_used, 470);
+    assert.equal(result.payment_method, 'mixed');
+    assert.equal(result.cash_due_amount, 0);
+    assert.equal(result.payment_status, 'completed');
+    assert.deepEqual(await wallet(), { balance: 1530, points_balance: 50, deferred_balance: 1000 });
+    assert.equal((await db.query('select * from cashbox_entries')).rows.length, 0);
+    assert.equal((await db.query('select metadata from admin_audit_logs')).rows[0].metadata.actor_type, 'member');
+    await rejectsWithoutWrites(() => payBill(payment.id, { balance: 1530 }), 'P0001');
+    await rejectsWithoutWrites(() => cashBill(payment.id), 'P0001');
+    await rejectsWithoutWrites(() => cashBill(payment.id, true), 'P0001');
+    await db.query("update user_subscriptions set status='cancel_at_period_end' where id=$1", [contract]);
+    await cancelBill(payment.id);
+    assert.deepEqual(await wallet(), { balance: 2000, points_balance: 80, deferred_balance: 1000 });
+    await rejectsWithoutWrites(() => cancelBill(payment.id), 'P0001');
+    await rejectsWithoutWrites(() => payBill(payment.id, { balance: 2000 }), 'P0001');
+  });
+
+  await isolated('a recorded cash payment excludes balance settlement until its receipt is reversed', async () => {
+    await db.exec('set local role service_role');
+    const payment = await bill(0, 0);
+    const quote = { amount: 500, balance: 1000, actor: admin, reason: '本人に確認済み' };
+    await cashBill(payment.id);
+    assert.equal((await db.query('select amount from cashbox_entries')).rows[0].amount, 500);
+    await rejectsWithoutWrites(() => payBill(payment.id, quote), 'P0001');
+    await cashBill(payment.id, true);
+    await db.query('update subscription_products set balance_enabled=false where id=$1', [product]);
+    await rejectsWithoutWrites(() => payBill(payment.id, quote), '22023');
+    await db.query('update subscription_products set balance_enabled=true where id=$1', [product]);
+    await db.query('update users set balance=490 where id=$1', [user]);
+    await rejectsWithoutWrites(() => payBill(payment.id, { ...quote, balance: 490 }), '22023');
+    await db.query('update users set balance=1000 where id=$1', [user]);
+    const result = await payBill(payment.id, quote);
+    assert.equal(result.payment_method, 'balance');
+    assert.equal(result.balance, 500);
+    assert.equal((await db.query('select * from cashbox_entries')).rows.length, 0);
+    const audit = (await db.query("select metadata from admin_audit_logs where action_type='subscription_paid_from_balance'")).rows[0].metadata;
+    assert.equal(audit.actor_type, 'admin');
+    assert.equal(audit.reason, quote.reason);
+  });
+
+  await isolated('subscription payment writes execute only as service_role', async () => {
+    const result = await db.query(`select proname, prosecdef,
+      has_function_privilege('anon', p.oid, 'execute') as anon,
+      has_function_privilege('authenticated', p.oid, 'execute') as member,
+      has_function_privilege('service_role', p.oid, 'execute') as server
+      from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+      where n.nspname='public' and proname in ('lock_subscription_payment', 'pay_subscription_from_balance',
+        'record_subscription_cash_collection', 'cancel_subscription_payment', 'post_subscription_bill')`);
+    assert.equal(result.rows.length, 5);
+    for (const row of result.rows) {
+      assert.equal(row.prosecdef, false, row.proname);
+      assert.equal(row.anon, false, row.proname);
+      assert.equal(row.member, false, row.proname);
+      assert.equal(row.server, true, row.proname);
+    }
   });
 });

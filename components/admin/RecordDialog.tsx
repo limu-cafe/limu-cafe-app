@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 
-export default function RecordDialog({ title, busy, onClose, children, wide = false, closeLabel = '立替入力を閉じる' }: {
+export default function RecordDialog({ title, busy, onClose, children, wide = false, closeLabel = '立替入力を閉じる', light = false }: {
   title: string; busy: boolean; onClose: () => void; children: ReactNode;
-  wide?: boolean; closeLabel?: string;
+  wide?: boolean; closeLabel?: string; light?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose), blocked = useRef(busy);
@@ -25,8 +25,11 @@ export default function RecordDialog({ title, busy, onClose, children, wide = fa
     return () => { document.removeEventListener('keydown', onKey); previous?.focus({ preventScroll: true }); };
   }, []);
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <div ref={panel} role="dialog" aria-modal="true" aria-label={title} className={`max-h-[90dvh] w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} overflow-y-auto scroll-pt-24 scroll-pb-28 rounded-2xl border border-gray-700 bg-gray-900 shadow-2xl`}>
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-800 bg-gray-900 px-5 py-4"><h2 className="text-lg font-semibold text-white">{title}</h2><button type="button" disabled={busy} aria-label={closeLabel} onClick={onClose} className="rounded-lg px-3 py-2 text-gray-300 hover:bg-gray-800 disabled:opacity-40">✕</button></header>
+    <div ref={panel} role="dialog" aria-modal="true" aria-label={title} className={`max-h-[90dvh] w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} overflow-y-auto scroll-pt-24 scroll-pb-28 rounded-2xl border shadow-2xl ${light ? 'border-cream-200 bg-white text-espresso' : 'border-gray-700 bg-gray-900 text-white'}`}>
+      <header className={`sticky top-0 z-10 flex items-center justify-between border-b px-5 py-4 ${light ? 'border-cream-200 bg-white' : 'border-gray-800 bg-gray-900'}`}>
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <button type="button" disabled={busy} aria-label={closeLabel} onClick={onClose} className={`rounded-lg px-3 py-2 disabled:opacity-40 ${light ? 'text-espresso-600 hover:bg-cream-100' : 'text-gray-300 hover:bg-gray-800'}`}>✕</button>
+      </header>
       <div className="p-5">{children}</div>
     </div>
   </div>;
