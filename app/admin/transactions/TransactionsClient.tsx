@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import OrderBalanceCollection from '@/components/admin/OrderBalanceCollection';
+import SubscriptionBalancePayment from '@/components/SubscriptionBalancePayment';
 import OrderRecord, { orderRecordHref } from '@/components/admin/OrderRecord';
 import { orderCashDue } from '@/lib/order-balance-payment';
 import CollectionDisclosure from './CollectionDisclosure';
@@ -16,6 +17,7 @@ type UserSummary = {
   id: string;
   name: string;
   avatar_url?: string | null;
+  balance?: number;
 };
 
 type OrderSummary = AdminOrder;
@@ -65,6 +67,7 @@ type SubscriptionPaymentSummary = {
     id: string;
     name: string;
     english_name?: string | null;
+    balance_enabled?: boolean;
   } | null;
   user_subscription?: {
     status: string;
@@ -435,21 +438,31 @@ export default function TransactionsClient({
                     }
 
                     const payment = entry.row;
+                    const title = payment.subscription_product?.name ?? 'サブスク';
+                    const period = `${payment.billing_period_start_at.slice(0, 10)} – ${payment.billing_period_end_at.slice(0, 10)}`;
                     return (
-                      <CashCollectionRecord key={`subscription:${payment.id}`} title={payment.subscription_product?.name ?? 'サブスク'}
+                      <CashCollectionRecord key={`subscription:${payment.id}`} title={title}
                         kind={entry.label} amount={entry.amount} createdAt={payment.created_at} actions={<>
+                          {payment.subscription_product?.balance_enabled && payment.user &&
+                            typeof payment.user.balance === 'number' && payment.cash_due_amount > 0 && (
+                            <SubscriptionBalancePayment
+                              paymentId={payment.id} title={title} period={period} amount={payment.cash_due_amount}
+                              balance={payment.user.balance} admin={{ memberName: payment.user.name }}
+                              disabled={disabled} onBusyChange={setBatchBusy}
+                            />
+                          )}
                           <ActionButton tone="success" disabled={disabled} onClick={() => runAction({
                             key: `subscription-settle:${payment.id}`,
                             request: () => fetch(`/api/admin/subscription-payments/${payment.id}/cash-settlement`, { method: 'POST' }),
                             success: '精算済みにしました',
-                            confirmMessage: 'このサブスク現金支払を精算済みにしますか？',
-                          })}>精算完了</ActionButton>
+                            confirmMessage: `${title}の現金${formatMoney(entry.amount)}を受け取りましたか？`,
+                          })}>現金を受領</ActionButton>
                           <ActionButton tone="danger" disabled={disabled} onClick={() => requestSubscriptionPaymentCancel(payment)}>
                             支払取消
                           </ActionButton>
                         </>}>
                         <p className="text-xs text-gray-400">
-                          {payment.billing_period_start_at.slice(0, 10)} – {payment.billing_period_end_at.slice(0, 10)}
+                          {period}
                         </p>
                         {(payment.points_used > 0 || payment.balance_used > 0) && (
                           <p className="text-xs text-gray-400">

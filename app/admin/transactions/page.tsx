@@ -68,11 +68,13 @@ type SubscriptionPaymentFetchRow = {
     id: string;
     name: string;
     avatar_url?: string | null;
+    balance?: number;
   } | null;
   subscription_product?: {
     id: string;
     name: string;
     english_name?: string | null;
+    balance_enabled?: boolean;
   } | null;
   user_subscription?: {
     status: string;
@@ -163,7 +165,7 @@ export default async function AdminTransactionsPage({ searchParams: pendingSearc
   const querySubscriptionPayments = (withCount = false) =>
     filter.apply(supabase
       .from('subscription_payments')
-      .select('id, user_id, user_subscription_id, amount, payment_method, payment_status, points_used, balance_used, cash_due_amount, billing_period_start_at, billing_period_end_at, created_at, user:users!subscription_payments_user_id_fkey(id, name, avatar_url), subscription_product:subscription_products!subscription_payments_subscription_product_id_fkey(id, name, english_name), user_subscription:user_subscriptions!subscription_payments_user_subscription_id_fkey(status)', withCount ? { count: 'exact' } : undefined))
+      .select('id, user_id, user_subscription_id, amount, payment_method, payment_status, points_used, balance_used, cash_due_amount, billing_period_start_at, billing_period_end_at, created_at, user:users!subscription_payments_user_id_fkey(id, name, avatar_url, balance), subscription_product:subscription_products!subscription_payments_subscription_product_id_fkey(id, name, english_name, balance_enabled), user_subscription:user_subscriptions!subscription_payments_user_subscription_id_fkey(status)', withCount ? { count: 'exact' } : undefined))
       .order('created_at', { ascending: false })
       .order('id', { ascending: false });
 
