@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { format } from 'date-fns';
 import { enUS, ja } from 'date-fns/locale';
 import LegacyTransferRequestCard from './LegacyTransferRequestCard';
+import SubscriptionBalancePayment from '@/components/SubscriptionBalancePayment';
 import type {
   LegacyTransferRequest,
   PointTransaction,
@@ -40,6 +41,7 @@ type UnifiedPaymentEntry = {
   points_used?: number;
   balance_used?: number;
   cash_due_amount?: number;
+  balance_payment_allowed?: boolean;
 };
 
 const PAGE_SIZE = 5;
@@ -205,8 +207,8 @@ export default function MyPageClient({
           chargeAmount: 'チャージ額',
         };
 
-  const fetchPayments = async (offset = 0) => {
-    const res = await fetch(`/api/mypage/payments?offset=${offset}&limit=${PAGE_SIZE}`);
+  const fetchPayments = async (offset = 0, limit = PAGE_SIZE) => {
+    const res = await fetch(`/api/mypage/payments?offset=${offset}&limit=${limit}`);
     const data = await res.json();
     if (!res.ok) {
       throw new Error(
@@ -437,6 +439,24 @@ export default function MyPageClient({
                     {entry.kind === 'charge' ? '+' : ''}¥{entry.amount.toLocaleString()}
                   </span>
                 </div>
+                {entry.kind === 'subscription' && entry.status === 'pending_cash_settlement' &&
+                  entry.balance_payment_allowed && profile && (entry.cash_due_amount ?? 0) > 0 && (
+                  <SubscriptionBalancePayment
+                    paymentId={entry.id} title={entry.title} period={entry.detail}
+                    amount={entry.cash_due_amount ?? 0} balance={profile.balance} locale={locale}
+                    onPaid={({ payment_status, payment_method, balance_used, cash_due_amount }) => setPayments((current) => current.map((row) =>
+                      row.kind === 'subscription' && row.id === entry.id
+                        ? { ...row, status: payment_status, payment_method, balance_used, cash_due_amount }
+                        : row
+                    ))}
+                    onConflict={() => {
+                      void fetchPayments(0, Math.max(PAGE_SIZE, payments.length)).then((data) => {
+                        setPayments(data.payments ?? []);
+                        setHasMorePayments(Boolean(data.hasMore));
+                      }).catch(() => null);
+                    }}
+                  />
+                )}
               </div>
             ))}
             {hasMorePayments && (

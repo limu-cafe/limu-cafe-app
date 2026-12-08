@@ -16,6 +16,7 @@ function load(file,db,options={}) {
     'next/server':{NextResponse:{json:(body,init={})=>({body,status:init.status??200,headers:init.headers})}},
     'next/cache':{revalidatePath:path=>calls.push(path)},
     '@/lib/admin-session':{requireAdminSession:async()=>options.admin??{user:{id:other}}},
+    '@/lib/member-session':{requireMemberSession:async()=>options.member??{user:{id:user}}},
     '@/lib/supabase/server':{createClient:async()=>({auth:{getUser:async()=>({data:{user:options.signedOut?null:{id:user}}})}}),createAdminClient:()=>db},
   };
   function compile(filename) {
@@ -80,6 +81,44 @@ test('batch API refuses missing proof, cross origin, empty/duplicate/invalid ord
   assert.equal((await load(batchRoute,db,{admin:{user:null,status:403}}).POST(request(batchBody),{params:{id:user}})).status,403);
   const api=load(batchRoute,db);assert.equal((await api.POST(request(batchBody,'https://attacker.test'),{params:{id:user}})).status,403);
   for(const body of [{...batchBody,orders:[]},{...batchBody,orders:[...batchBody.orders,...batchBody.orders]},{...batchBody,orders:[{id:order,expected_amount:-1}]},{...batchBody,operation_id:'bad'},{...batchBody,confirm_unpaid:false},{...batchBody,reason:''},{...batchBody,expected_balance:'1000'}]) assert.equal((await api.POST(request(body),{params:{id:user}})).status,400);
+});
+
+const subscriptionMemberRoute = 'app/api/subscription-payments/[id]/balance-payment/route.ts';
+const subscriptionAdminRoute = 'app/api/admin/subscription-payments/[id]/balance-payment/route.ts';
+test('subscription payment derives the payer from the session and keeps management confirmation separate', async () => {
+  const calls = [];
+  const db = { rpc: async (name, args) => {
+    calls.push([name, plain(args)]);
+    return { data: { ok: true, product_id: order } };
+  } };
+  const params = { id: order };
+  const unauthorized = load(subscriptionMemberRoute, db, { member: { user: null, status: 401 } });
+  assert.equal((await unauthorized.POST(request(quote), { params })).status, 401);
+  const member = load(subscriptionMemberRoute, db);
+  assert.equal((await member.POST(request(quote, 'https://other.test'), { params })).status, 403);
+  assert.equal((await member.POST(request({ ...quote, confirm_unpaid: false }), { params })).status, 400);
+  assert.deepEqual(calls, []);
+  const result = await member.POST(request({ ...quote, user_id: other, reason: 'ignored' }), { params });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers['Cache-Control'], 'private, no-store');
+  assert.ok(member.calls.includes('/mypage'));
+  assert.ok(member.calls.includes(`/subscriptions/${order}`));
+  assert.deepEqual(calls[0], ['pay_subscription_from_balance', {
+    p_payment_id: order, p_actor_id: user, p_expected_amount: 130, p_expected_balance: 1000, p_admin_reason: null,
+  }]);
+
+  const denied = load(subscriptionAdminRoute, db, { admin: { user: null, status: 403 } });
+  const reviewed = { ...quote, confirm_consent: true, reason: '本人に確認済み' };
+  assert.equal((await denied.POST(request(reviewed), { params })).status, 403);
+  const manager = load(subscriptionAdminRoute, db);
+  assert.equal((await manager.POST(request({ ...reviewed, confirm_consent: false }), { params })).status, 400);
+  assert.equal((await manager.POST(request({ ...reviewed, reason: ' ' }), { params })).status, 400);
+  assert.equal(calls.length, 1);
+  assert.equal((await manager.POST(request({ ...reviewed, actor_id: user }), { params })).status, 200);
+  assert.deepEqual(calls[1], ['pay_subscription_from_balance', {
+    p_payment_id: order, p_actor_id: other, p_expected_amount: 130, p_expected_balance: 1000,
+    p_admin_reason: '本人に確認済み',
+  }]);
 });
 
 const advanceRoute='app/api/admin/users/[id]/reimbursements/route.ts';
