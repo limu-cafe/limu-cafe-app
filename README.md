@@ -574,7 +574,7 @@ Slack
 
 ## 商品表示順の並び替え
 
-商品管理の「表示順を編集」で上下移動・位置指定を行い、「この順序で保存」で一括保存します。利用者の商品一覧、カテゴリ・検索の絞り込み、商品取得APIに同じ順序を使います。非表示商品はそのまま非表示になり、保存後の新商品は並び替え済みの商品の後ろに並びます。
+管理者の商品一覧で商品名の横の持ち手をドラッグし、「表示順を保存」で一括保存します。持ち手をフォーカスして上下キー・Home/Endでも移動できます。絞り込み中は表示される商品の間で順番を変更します。利用者の商品一覧、カテゴリ・検索の絞り込み、商品取得APIに同じ順序を使います。非表示商品はそのまま非表示になり、保存後の新商品は並び替え済みの商品の後ろに並びます。
 
 利用前に `supabase/migrations/20261015051758_item_display_order.sql` のみを対象DBの既存状態・マイグレーション履歴と照合し、適用してください。既存マイグレーションを未確認のまま一括適用しないでください。このSQLは表示順設定と専用関数を追加し、在庫・価格・残高を変更しません。未適用時は従来の表示順で動作し、並び替えの保存は無効になります。
 
@@ -637,8 +637,25 @@ PGLITE_MODULE=/absolute/path/to/@electric-sql/pglite node --test scripts/tests/i
 
 - 上限の金額は `public.deferred_balance_limit()` が返します（当面 10,000 円）。変えるときは、この関数を `create or replace` する新しいマイグレーションを1本追加します。金額をほかの場所に書かないでください
 - `public.check_deferred_limit(p_user_id uuid, p_amount integer)` は「今の `deferred_balance` ＋ `p_amount`」が上限を超えるとエラーにします。何も書き換えません。戻り値は `p_amount` を足した後の残りの枠（円）です
-- `deferred_balance` を増やす DB 関数は、増やす前に、同じ関数の中でこれを呼びます。API から別の RPC として呼ぶと、確認と加算の間に別の処理が入り、上限をすり抜けます
-- 関数の中で `lock_user_collection_context` を呼ぶので、注文 → チャージ → 利用者の順に行が固定されます。呼び出し側は、利用者の行をほかの方法で固定する前に呼んでください
+- `check_deferred_limit` は、まず `lock_user_collection_context` で注文 → チャージ → 利用者の順に行を固定し、それから `app_private.assert_deferred_limit_locked` で判定します
+- `app_private.assert_deferred_limit_locked(p_user_id, p_amount)` はロックを取らない内部版です。呼び出し側がすでに同じトランザクションで利用者の行を固定している前提で、読んで判定するだけです。エラーと戻り値は `check_deferred_limit` と同じです
+- 確認は、`deferred_balance` を増やす DB 関数の中で、増やす前に行います。API から別の RPC として呼ぶと、確認と加算の間に別の処理が入り、上限をすり抜けます
+
+今、上限を確かめているのは注文の関数（`checkout_order`）だけです。利用者のチャージの関数（`apply_immediate_charge_to_deferred`）はまだ確かめていません（A が対応予定）。チャージの関数に足すときは、次のどちらかにしてください。
+
+- `app_private.lock_active_member` などで `users` を固定するより前に、関数の最初のロックとして `check_deferred_limit` を呼ぶ。後に置くと、利用者の行 → 注文の行の順に固定することになり、ほかの関数（注文 → チャージ → 利用者の順）とのあいだでデッドロックし得ます
+- または、先に `lock_user_collection_context` で固定してから、内部版の `app_private.assert_deferred_limit_locked` を呼ぶ。同じ関数の中で `check_deferred_limit` と `lock_user_collection_context` を両方呼ぶと、ロックを2回取ることになるので避けます
+
+`deferred_balance` を増やす経路と、上限の扱いは次のとおりです。
+
+| 経路 | DB 関数 | 上限 | 理由・補足 |
+|---|---|---|---|
+| 利用者の後払いの注文 | `checkout_order` | 対象（確かめる） | ポイントを引いた後、実際に後払いへ足す額だけを確かめる |
+| 利用者のチャージ | `apply_immediate_charge_to_deferred` | 対象（まだ確かめていない。A が対応予定） | |
+| 管理者による現金チャージ申請の承認 | `approve_pending_wallet_charge` | 対象外 | 管理者が判断して承認するため。今の利用者のチャージ API は申請を承認済みで作るので、承認待ちの申請は管理者側でしかできない。利用者が承認待ちの申請を作れるようにするときは見直す |
+| 現金回収の取り消し | `record_cash_collection`（取り消し） | 対象外 | 記録を元に戻すだけ。止めると、記録と実際の現金が合わなくなる |
+| 精算の取り消し | `revert_deferred_collection` | 対象外 | 同上 |
+| 旧システムからの引き継ぎ | `adjust_wallet_balances`（`lib/legacy-transfer.ts`） | 対象外 | 過去の借りをそのまま移す。上限を超えた利用者は、その後の後払いの注文が止まるだけ |
 
 | 場合 | エラーコード | メッセージ |
 |---|---|---|
@@ -652,7 +669,13 @@ DBテストは `scripts/tests/deferred-limit-db.test.cjs` です。PGlite は接
 
 ## 注文の上限確認と再試行ID
 
-`checkout_order` は、後払いで実際に `deferred_balance` へ足す額（ポイントを引いた残り）だけを `check_deferred_limit` で確かめます。残高払い・現金・ポイントだけの注文は上限に関係なく通ります。上限を超えると `LM001` になり、注文 API（`/api/orders`）は 409 でそのメッセージを返します。
+`checkout_order` は、後払いで実際に `deferred_balance` へ足す額（ポイントを引いた残り。ポイントは持っている分までに丸めた後）だけを確かめます。精算方法（現金・カード）に関係なく、後払いなら確かめます。残高払い・現金・ポイントだけの注文は上限に関係なく通ります。上限を超えると `LM001` になり、注文 API（`/api/orders`）は 409 でそのメッセージを返します。
+
+`checkout_order` は、関数の初めに `lock_user_collection_context` で利用者の行を固定しているので、上限の判定にはロックを取らない内部版の `app_private.assert_deferred_limit_locked` を使います。`check_deferred_limit` を呼ぶと同じロックをもう一度取ることになり、その間に確定した同じ利用者の注文を、管理者の `refund_order`・`record_cash_collection` と取り合ってデッドロックし得るためです。
+
+同じ ID の再送は、上限の確認より前に1回目の結果を返します。1回目の後で後払い残高が上限を超えていても、再送は `LM001` になりません。
+
+運用開始前のリセット用 SQL（`supabase/manual/prelaunch_reset_preserve_master.sql`）は `checkout_operations` も空にします。
 
 注文の送信には再試行ID（`request_id`）が付きます。仕組みは入荷（`record_stock_restock`）と同じです。
 
@@ -662,7 +685,14 @@ DBテストは `scripts/tests/deferred-limit-db.test.cjs` です。PGlite は接
 - 失敗した注文は ID の登録も一緒に取り消されるので、同じ ID で送り直せます
 - `request_id` のない送信を、注文 API は 400（ページの再読み込みを案内）で拒否します。DB 関数の `p_request_id` は省略できますが、これはマイグレーションを当ててからアプリが切り替わるまでの間、前のアプリの注文を止めないためのものです
 
-注文 API は、注文が確定したらすぐ応答を返し、Slack 通知（新規注文・現金払いの受け取り待ち・在庫が少ない商品）は応答の後に送ります（`after()`）。通知に失敗しても注文は取り消されず、サーバーのログに `[orders] notification failed` が残ります。
+注文 API は、注文が確定したらすぐ応答を返し、Slack 通知（新規注文・現金払いの受け取り待ち・在庫が少ない商品）は応答の後に送ります（`after()`）。通知に失敗しても注文は取り消しません。
+
+- 通知は1つずつ順に送り、1つが失敗しても残りは送ります
+- Slack への送信（`lib/slack.ts` の `sendWebhook`）は、5秒で応答がなければあきらめます。Slack が 2xx 以外を返したときは `[Slack] Webhook responded with an error: <ステータス>`、届かなかったとき・時間切れのときは `[Slack] Failed to send notification:` がサーバーのログに残ります。`sendWebhook` は例外を出さないので、Slack 側の失敗はこの2つのログで確かめます
+- `[orders] notification failed` が残るのは、通知の内容を組み立てる処理など、`sendWebhook` の外で例外が起きたときだけです
+- このタイムアウトと応答の確認は `sendWebhook` に入れたので、注文以外の Webhook 通知（チャージ申請・要望・値下がりなど）にも同じように効きます
+
+通知が失われる場合があります。注文が確定した後、通知を送り終える前に処理が止まると（サーバーの停止や、関数の実行時間の上限など）、その注文の通知は送られません。利用者が同じ再試行IDで送り直しても、2回目は replay なので通知しません。これは受け入れることにしています。注文自体は DB に確定していて、管理画面の注文一覧で確かめられること、通知は知らせるためだけのものであること、通知を確実に送るための仕組み（送信待ちの記録と再送）を足すほどの重さはないことが理由です。
 
 `checkout_order` の引数が7つになったので、6引数の関数は削除しています。マイグレーションを戻す場合は、`20261022205934_security_hardening.sql` の定義を作り直してください。
 
