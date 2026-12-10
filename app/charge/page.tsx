@@ -7,7 +7,7 @@ import { Banknote, ChevronRight, CheckCircle2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useUserLocale } from '@/components/user/UserLocaleProvider';
 import { playSuccessSound } from '@/lib/ui-sounds';
-import type { DeferredAllowance } from '@/lib/deferred-limit';
+import { deferredLimitRejection, type DeferredAllowance } from '@/lib/deferred-limit';
 
 const PRESET_AMOUNTS = [500, 1000, 2000, 3000, 5000];
 // Top-ups are collected in cash at settlement time.
@@ -41,6 +41,13 @@ export default function ChargePage() {
           overAllowance: (remaining: number) =>
             `This exceeds the limit. You can top up ${yen(remaining)} more.`,
           noAllowance: 'You have reached the pay-later limit. Settle your deferred balance before topping up.',
+          limitExceeded: (remaining: number | null, limit: number | null) =>
+            remaining === null || limit === null
+              ? 'This top-up would exceed the pay-later limit.'
+              : remaining > 0
+                ? `This top-up would exceed the pay-later limit of ${yen(limit)}. You can top up ${yen(remaining)} more.`
+                : `You have reached the pay-later limit of ${yen(limit)}. Settle your deferred balance before topping up.`,
+          chargeFailed: 'The top-up could not be completed.',
           confirmHeading: 'Confirmation',
           reviewButton: 'Open confirmation screen',
           reviewTitle: 'Final confirmation',
@@ -68,6 +75,13 @@ export default function ChargePage() {
           overAllowance: (remaining: number) =>
             `上限を超えます。チャージできるのはあと ${yen(remaining)} までです`,
           noAllowance: '後払いの上限に達しているため、精算するまでチャージできません',
+          limitExceeded: (remaining: number | null, limit: number | null) =>
+            remaining === null || limit === null
+              ? '後払いの上限を超えるためチャージできません'
+              : remaining > 0
+                ? `後払いの上限（${yen(limit)}）を超えるためチャージできません。チャージできるのはあと ${yen(remaining)} までです`
+                : `後払いの上限（${yen(limit)}）に達しているため、精算するまでチャージできません`,
+          chargeFailed: 'チャージできませんでした',
           confirmHeading: '確認内容',
           reviewButton: '確認画面へ進む',
           reviewTitle: '最終確認',
@@ -106,11 +120,19 @@ export default function ChargePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ amount, method }),
       });
-      const payload = await res.json();
-      if (!res.ok) throw new Error(payload.error);
+      const payload = await res.json().catch(() => null);
+      // The charge API does not check the ceiling yet. Once it does, it answers 409
+      // with code 'deferred_limit_exceeded' like the order API: close the
+      // confirmation and say how much is left (the allowance is reloaded below).
+      const limitRejection = deferredLimitRejection(res.status, payload);
+      if (limitRejection) {
+        setShowConfirmation(false);
+        throw new Error(copy.limitExceeded(limitRejection.remaining, limitRejection.limit));
+      }
+      if (!res.ok) throw new Error(payload?.error ?? copy.chargeFailed);
       void playSuccessSound();
       toast.success(copy.successCash);
-      if (payload.reward_points > 0) {
+      if (payload?.reward_points > 0) {
         toast.success(copy.rewardPoints(payload.reward_points));
       }
       router.push('/mypage');
