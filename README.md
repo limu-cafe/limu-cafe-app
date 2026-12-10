@@ -49,13 +49,13 @@
 - その他のブランチ: 作業用
 
 基本フロー
-1. ローカルで編集する
-2. 作業ブランチへ commit する
-3. PR を出す前にローカルで `npm run verify` を実行する
-4. GitHub に push する
+1. `debug` を最新にして、`debug` から作業ブランチを切る
+2. ローカルで編集し、作業ブランチへ commit する
+3. push する前にローカルで `npm run verify` を実行する
+4. GitHub に push する（push すると CI が自動で走る。詳しくは「3. 開発の進め方」の CI）
 5. Vercel Preview で確認する
-6. 問題なければ PR を出す（`debug` 宛ての PR では CI が自動で走る。CI が赤い PR はマージしない）
-7. 最終確認後に `main` へ merge する
+6. 問題なければ `debug` 宛ての PR を出す。自分以外の1人が確認してマージする。CI が赤いものはマージしない
+7. デバッグ環境（`limucafe-app-debug`）で確認できた変更を、`debug` → `main` の PR で本番へ反映する
 
 補足
 - `main` は branch protection で保護する前提
@@ -393,7 +393,7 @@ select count(*) from public.legacy_purchase_history;
 ## 引き継ぎ手順
 
 このセクションがいちばん重要です。  
-新しい担当者は、基本的に「ローカルで編集 → GitHub に push → Vercel で確認 → 問題なければ `main` へ反映」という流れで運用します。
+新しい担当者は、基本的に「`debug` から作業ブランチを切る → ローカルで編集 → GitHub に push → `debug` へ PR でマージ → デバッグ環境で確認 → 問題なければ `main` へ反映」という流れで運用します。
 
 ### 1. 引き継ぎで渡すべき権限
 
@@ -421,23 +421,31 @@ select count(*) from public.legacy_purchase_history;
 ### 3. 開発の進め方
 
 おすすめ手順
-1. `main` を最新にする
-2. 作業ブランチを切る
+1. `debug` を最新にする
+2. `debug` から作業ブランチを切る
 3. ローカルで修正する
-4. PR を出す前にローカルで `npm run verify` を実行する（typecheck / test / build をまとめて確認）
-5. GitHub へ push
+4. push する前にローカルで `npm run verify` を実行する（typecheck / test / build をまとめて確認）
+5. GitHub へ push（CI が走る）
 6. Vercel Preview で確認
-7. 問題なければ PR を作る
-8. 最終確認後に `main` へ merge
+7. 問題なければ `debug` 宛ての PR を作る。自分以外の1人が確認してマージする
+8. デバッグ環境で確認した後、`debug` → `main` の PR で本番へ反映する
 
-CI
-- `debug` 宛ての PR では CI（GitHub Actions）が自動で走り、`npm run verify` を実行する
-- CI が赤い PR はマージしない
+マイグレーションを足すときは、ファイル名の日時を `debug` の最新のマイグレーションより後にします。`debug` へマージする直前にもう一度確かめ、ほかの人のマイグレーションが先に入っていたら付け直してください。
+
+CI（`.github/workflows/ci.yml`）
+- 次のときに GitHub Actions で `npm run verify` を実行する
+  - どのブランチでも、push したとき（作業ブランチも含む）
+  - `debug`・`main` 宛ての PR を出したとき、更新したとき
+  - GitHub の Actions 画面から手動で実行したとき（`workflow_dispatch`）
+- 作業ブランチを push すれば、PR を出さなくても CI が走る。結果は GitHub の Actions 画面や、コミットの横の印で確かめる
+- 同じブランチに続けて push すると、まだ走っている古い実行は止まり、最後の push の分だけが最後まで走る
+- Node のバージョンは `.nvmrc` で決める
+- CI が赤いブランチ・PR はマージしない
 
 例
 
 ```bash
-git switch main
+git switch debug
 git pull
 git switch -c feature/update-request-copy
 ```
@@ -568,11 +576,11 @@ Slack
 - 将来的に `CODEOWNERS` を team 運用へ移行
 
 現時点では、まず
-- ローカルで修正
-- push
+- `debug` から作業ブランチを切ってローカルで修正
+- `npm run verify` を通して push（CI が緑になることを確かめる）
 - Vercel Preview で確認
-- PR
-- `main` に merge
+- `debug` 宛ての PR でマージし、デバッグ環境で確認
+- `debug` → `main` の PR で本番へ反映
 
 この運用を守るのがいちばん安全です。
 
