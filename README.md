@@ -109,6 +109,12 @@
 
 ## ローカル開発セットアップ
 
+### 0. Node.js のバージョン
+
+- Node.js 22 以上を使ってください。`npm test` の `node --test scripts/tests/*.test.cjs` は、Windows ではシェルが `*` を展開しないため、`node --test` 自身が glob を展開する Node 21 以上でないと動きません
+- CI は `.nvmrc` に書いたバージョン（24）で動きます。手元も同じ 24 にそろえるのがおすすめです（nvm なら `nvm use`）
+- Vercel でビルドに使う Node のバージョンは、Vercel のプロジェクト設定で決めます。`package.json` に `engines` は書いていません。`engines` を足すと Vercel のプロジェクト設定より優先され、本番のビルドの Node が変わります。足すときは Vercel の設定を確かめてから、1つのメジャー（例 `"24.x"`）で書いてください
+
 ### 1. clone
 
 ```bash
