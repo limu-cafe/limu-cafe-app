@@ -81,6 +81,27 @@ test('checkout enforces the deferred ceiling and registers each request ID once'
     assert.equal(r.points_used, 60);
     assert.deepEqual(await wallet(), { balance: 1000, deferred_balance: 10000, points_balance: 20 });
   });
+  await isolated('points beyond the points held are rounded down before the ceiling is checked', async () => {
+    // 80 points are held, 500 are requested: 80 are used and 180 yen is deferred.
+    await owe(9821);
+    const error = await rejects(() => later({ points: 500 }), 'LM001');
+    assert.deepEqual(JSON.parse(error.detail), { limit: 10000, current: 9821, requested: 180, remaining: 179 });
+    await owe(9820);
+    const r = await later({ points: 500 });
+    assert.equal(r.points_used, 80); assert.equal(r.payment_method, 'deferred');
+    assert.deepEqual(await wallet(), { balance: 1000, deferred_balance: 10000, points_balance: 0 });
+  });
+  await isolated('a deferred order settled by card counts against the same ceiling', async () => {
+    await owe(9741);
+    const error = await rejects(() => later({ deferred: 'stripe' }), 'LM001');
+    assert.deepEqual(JSON.parse(error.detail), { limit: 10000, current: 9741, requested: 260, remaining: 259 });
+    await owe(9740);
+    const r = await later({ deferred: 'stripe' });
+    assert.equal(r.payment_method, 'deferred');
+    const order = (await db.query('select payment_method,deferred_settlement_method from orders where id=$1', [r.order_id])).rows[0];
+    assert.deepEqual(order, { payment_method: 'deferred', deferred_settlement_method: 'stripe' });
+    assert.deepEqual(await wallet(), { balance: 1000, deferred_balance: 10000, points_balance: 80 });
+  });
   await isolated('balance, cash and points-only orders pass regardless of the ceiling', async () => {
     await owe(12000);
     await checkout();
@@ -112,6 +133,19 @@ test('checkout enforces the deferred ceiling and registers each request ID once'
     assert.notEqual((await later({ points: 0, request: rid(2) })).order_id, first.order_id);
     assert.equal(await count('orders'), 2);
   });
+  await isolated('a replay returns the stored result before the ceiling is consulted', async () => {
+    await owe(9000);
+    const first = await later({ request: rid(8) });
+    // Something else pushes the debt over the ceiling after the first attempt committed.
+    await owe(12000);
+    const after = await snapshot();
+    const second = await later({ request: rid(8) });
+    assert.deepEqual(second, { ...first, replayed: true });
+    assert.deepEqual(await snapshot(), after);
+    assert.equal(await count('orders'), 1);
+    // A new ID for the same cart is a new order and is now refused.
+    await rejects(() => later({ request: rid(9) }), 'LM001');
+  });
   await isolated('a replay ignores the order of cart lines and browser-supplied extras', async () => {
     const lines = [{ item_id: item, quantity: 1 }, { item_id: unlimited, quantity: 1 }];
     const first = await checkout({ items: lines, total: 330, request: rid(3) });
@@ -138,7 +172,8 @@ test('checkout enforces the deferred ceiling and registers each request ID once'
   await isolated('a late ledger failure rolls back order, stock, points, wallet and the request ID together', async () => {
     await db.exec(`reset role; create function public.fixture_failure() returns trigger language plpgsql as $$ begin raise exception 'injected ledger failure'; end $$;
       create trigger fixture_failure before update of deferred_balance on users for each row execute function public.fixture_failure(); set local role service_role;`);
-    await rejects(() => later({ points: 20, request: rid(6) }), 'P0001');
+    const error = await rejects(() => later({ points: 20, request: rid(6) }), 'P0001');
+    assert.match(error.message, /injected ledger failure/);
   });
   await isolated('without a request ID each call is a separate order, as before the migration', async () => {
     const a = await checkout(), b = await checkout();
@@ -147,6 +182,12 @@ test('checkout enforces the deferred ceiling and registers each request ID once'
     assert.equal(await stock(), 6);
     const legacy = (await db.query('select public.checkout_order($1,$2,$3,$4,$5,$6) as r', [user, JSON.stringify([{ item_id: item, quantity: 1 }]), 130, 'balance', null, 0])).rows[0].r;
     assert.equal(legacy.ok, true);
+  });
+  await isolated('checkout locks the user once and decides the ceiling with the lock-free check', async () => {
+    const source = (await db.query("select p.prosrc from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='checkout_order'")).rows[0].prosrc;
+    assert.equal(source.match(/lock_user_collection_context\(/g)?.length, 1);
+    assert.match(source, /app_private\.assert_deferred_limit_locked\(p_user_id,due\)/);
+    assert.doesNotMatch(source, /check_deferred_limit\(/);
   });
   await isolated('the six-argument function is gone and only the server role reaches the new one', async () => {
     const signatures = (await db.query("select pg_get_function_identity_arguments(p.oid) as args from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='checkout_order'")).rows;

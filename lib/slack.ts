@@ -11,17 +11,26 @@ function appLink(path: string, label: string) {
   return `*${label}:* <${APP_BASE_URL}${path}|${label}>`;
 }
 
+// A webhook that does not answer must not hold the request (or the work queued with
+// after()) open: give up after this long.
+const WEBHOOK_TIMEOUT_MS = 5000;
+
+// Never throws: a failed notification is logged and the caller carries on.
 async function sendWebhook(webhookUrl: string, payload: object) {
   if (!webhookUrl) {
     console.warn('[Slack] Webhook URL not set, skipping notification');
     return;
   }
   try {
-    await fetch(webhookUrl, {
+    const response = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
     });
+    if (!response.ok) {
+      console.error('[Slack] Webhook responded with an error:', response.status);
+    }
   } catch (err) {
     console.error('[Slack] Failed to send notification:', err);
   }
@@ -314,7 +323,7 @@ export async function notifyLowStock(params: {
             `*商品:* ${params.itemName}\n` +
             `*現在の在庫:* ${params.currentStock}個（アラート閾値: ${params.threshold}個）\n\n` +
             `入荷の手配をご検討ください。\n` +
-            `${appLink('/admin/stock', '在庫入力を開く')}`,
+            `${appLink('/admin/items?state=low-stock', '要補充の商品を開く')}`,
         },
       },
     ],

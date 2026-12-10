@@ -4,7 +4,8 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { deferredAllowance } from '@/lib/deferred-limit';
 
 // How much more the signed-in member can add to the unsettled debt (top-ups plus
-// deferred orders). Display only: checkout_order and the charge RPC enforce the ceiling.
+// deferred orders). Display only. Today only checkout_order enforces the ceiling; the
+// charge function (apply_immediate_charge_to_deferred) does not check it yet.
 export async function GET() {
   const memberAccess = await requireMemberSession();
   const user = memberAccess.user;

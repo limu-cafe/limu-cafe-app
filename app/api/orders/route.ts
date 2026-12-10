@@ -51,17 +51,22 @@ export async function POST(request: Request) {
   // The order is already committed, so the response does not wait for Slack: the
   // notifications run after it is sent. When the same request ID arrives again, the
   // first attempt already sent them.
+  // Each notification is tried on its own, in this order, so that one failure never
+  // keeps the others from being sent.
   if (!data.replayed) after(async () => {
-    try {
-      await notifyNewOrder({ userName: data.user_name, items: data.items.map((i: any) => ({ name: i.item_name, quantity: i.quantity, price: i.item_price })), total: data.total_amount, paymentMethod: data.payment_method });
-      if (data.payment_method === 'cash') {
-        await notifyCashOrderPending({ userName: data.user_name, total: data.total_amount, items: data.items.map((i: any) => ({ name: i.item_name, quantity: i.quantity })) });
+    const send = async (kind: string, notify: () => Promise<unknown>) => {
+      try {
+        await notify();
+      } catch (notificationError) {
+        console.error('[orders] notification failed', kind, notificationError);
       }
-      for (const item of data.low_stock_items) {
-        await notifyLowStock({ itemName: item.name, currentStock: item.stock, threshold: item.stock_alert_threshold });
-      }
-    } catch (notificationError) {
-      console.error('[orders] notification failed', notificationError);
+    };
+    await send('new order', () => notifyNewOrder({ userName: data.user_name, items: data.items.map((i: any) => ({ name: i.item_name, quantity: i.quantity, price: i.item_price })), total: data.total_amount, paymentMethod: data.payment_method }));
+    if (data.payment_method === 'cash') {
+      await send('cash order pending', () => notifyCashOrderPending({ userName: data.user_name, total: data.total_amount, items: data.items.map((i: any) => ({ name: i.item_name, quantity: i.quantity })) }));
+    }
+    for (const item of data.low_stock_items ?? []) {
+      await send('low stock', () => notifyLowStock({ itemName: item.name, currentStock: item.stock, threshold: item.stock_alert_threshold }));
     }
   });
   for (const path of ['/', '/mypage', '/admin', '/admin/orders', '/admin/transactions', '/admin/stock', '/admin/items', '/admin/users', '/admin/points']) revalidatePath(path);

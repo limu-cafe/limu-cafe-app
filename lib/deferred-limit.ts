@@ -1,5 +1,6 @@
 // The ceiling itself lives in the database (public.deferred_balance_limit()).
-// These helpers only shape what the screens show; the database makes the decision.
+// These helpers only shape what the screens show. The decision is made in the database,
+// and today only by checkout_order: top-ups are not checked yet.
 const yen = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value);
 
 export type DeferredAllowance = { limit: number; deferred_balance: number; remaining: number };

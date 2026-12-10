@@ -139,7 +139,6 @@ export async function GET(request: Request) {
         } as RecomputedSubscription,
         product: candidate.product,
         billedAt: new Date(recomputed.next_billing_at),
-        actorId: null,
       });
       created += 1;
     } catch (billingError) {
