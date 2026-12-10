@@ -90,8 +90,21 @@ test('deferred balance ceiling check on the full schema', async (t) => {
     assert.equal(error.message, '後払いの上限（5,000円）を超えるため受け付けできません');
     assert.equal(JSON.parse(error.detail).limit, 5000);
   });
+  await isolated('the lock-free internal check makes the same decision for callers that already hold the lock', async () => {
+    await db.exec('set local role service_role');
+    const locked = async (amount, id = user) => (await db.query('select app_private.assert_deferred_limit_locked($1,$2) as r', [id, amount])).rows[0].r;
+    await owe(9000);
+    assert.equal(await locked(1000), 0);
+    assert.equal(await locked(1), await check(1));
+    const error = await rejects(() => locked(1001), 'LM001');
+    assert.equal(error.message, '後払いの上限（10,000円）を超えるため受け付けできません');
+    assert.deepEqual(JSON.parse(error.detail), { limit: 10000, current: 9000, requested: 1001, remaining: 1000 });
+    for (const amount of [null, 0, -1]) await rejects(() => locked(amount), '22023');
+    await rejects(() => locked(100, null), '22023');
+    await rejects(() => locked(100, missing), 'P0002');
+  });
   await isolated('only the server role may run the check', async () => {
-    for (const fn of ['public.check_deferred_limit(uuid,integer)', 'public.deferred_balance_limit()']) {
+    for (const fn of ['public.check_deferred_limit(uuid,integer)', 'public.deferred_balance_limit()', 'app_private.assert_deferred_limit_locked(uuid,integer)']) {
       for (const role of ['anon', 'authenticated']) {
         assert.equal((await db.query("select has_function_privilege($1,$2,'EXECUTE') as allowed", [role, fn])).rows[0].allowed, false);
       }
