@@ -90,7 +90,11 @@ begin
   if method='balance' and u.balance<due then raise exception using errcode='P0001',message='残高が不足しています'; end if;
   -- Only the amount that is actually added to the unsettled debt counts against the
   -- ceiling. Balance, cash and points-only orders are never limited. Raises LM001.
-  if method='deferred' and due>0 then perform public.check_deferred_limit(p_user_id,due); end if;
+  -- lock_user_collection_context above already holds this user's rows, so the
+  -- lock-free check is used: check_deferred_limit would take the same locks again,
+  -- and the second pass could meet this user's orders committed in between that an
+  -- administrator's refund_order or record_cash_collection is also locking.
+  if method='deferred' and due>0 then perform app_private.assert_deferred_limit_locked(p_user_id,due); end if;
 
   insert into public.orders(user_id,total_amount,points_used,payment_method,payment_status,deferred_settlement_method,accounting_ready)
     values(p_user_id,total,points,method,case when method='cash' then 'pending' else 'completed' end,
