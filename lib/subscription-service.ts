@@ -43,10 +43,9 @@ type BillingContext = {
     | 'balance_enabled'
   >;
   billedAt?: Date;
-  actorId?: string | null;
 };
 
-export async function fetchSubscriptionFundingUser(
+async function fetchSubscriptionFundingUser(
   supabase: AdminSupabase,
   userId: string
 ) {
@@ -161,192 +160,28 @@ export async function createSubscriptionBilling(
     balanceEnabled: context.product.balance_enabled,
   });
 
-  const { data: payment, error: insertError } = await supabase
-    .from('subscription_payments')
-    .insert({
-      user_subscription_id: context.subscription.id,
-      user_id: context.subscription.user_id,
-      subscription_product_id: context.product.id,
-      amount: context.product.price,
-      billing_period_start_at: currentPeriodStartAt.toISOString(),
-      billing_period_end_at: currentPeriodEndAt.toISOString(),
-      due_at: billedAt.toISOString(),
-      payment_method: funding.paymentMethod,
-      payment_status: funding.paymentStatus,
-      points_used: funding.pointsUsed,
-      balance_used: funding.balanceUsed,
-      cash_due_amount: funding.cashDueAmount,
-    })
-    .select()
-    .single();
+  const endMonthDeadline = getEndMonthDeadline(String(context.subscription.end_month));
+  const nextAllowedBillingAt =
+    context.subscription.status === 'active' && (!endMonthDeadline || nextBillingAt <= endMonthDeadline)
+      ? nextBillingAt.toISOString()
+      : null;
 
-  if (insertError || !payment) {
-    throw new Error(insertError?.message ?? 'サブスク支払の作成に失敗しました');
+  const { data: payment, error } = await supabase.rpc('post_subscription_bill', {
+    p_subscription_id: context.subscription.id,
+    p_user_id: context.subscription.user_id,
+    p_start_at: currentPeriodStartAt.toISOString(),
+    p_end_at: currentPeriodEndAt.toISOString(),
+    p_due_at: billedAt.toISOString(),
+    p_next_at: nextAllowedBillingAt,
+    p_amount: context.product.price,
+    p_payment_method: funding.paymentMethod,
+    p_points: funding.pointsUsed,
+    p_balance: funding.balanceUsed,
+    p_cash_due: funding.cashDueAmount,
+  });
+
+  if (error || !payment) {
+    throw new Error(error?.message ?? 'サブスク支払の作成に失敗しました');
   }
-
-  let pointsApplied = false;
-  let balanceApplied = false;
-
-  try {
-    if (funding.pointsUsed > 0) {
-      const { error } = await supabase.rpc('record_point_transaction', {
-        p_user_id: context.subscription.user_id,
-        p_delta: -funding.pointsUsed,
-        p_reason_type: 'subscription_use',
-        p_charge_request_id: null,
-        p_order_id: null,
-        p_note: `${context.product.name} サブスク利用 ${funding.pointsUsed}pt`,
-        p_created_by: context.actorId ?? context.subscription.user_id,
-        p_subscription_payment_id: payment.id,
-      });
-
-      if (error) {
-        throw new Error(error.message);
-      }
-
-      pointsApplied = true;
-    }
-
-    if (funding.balanceUsed > 0) {
-      const { error } = await supabase.rpc('decrement_user_balance_if_available', {
-        p_user_id: context.subscription.user_id,
-        p_amount: funding.balanceUsed,
-      });
-
-      if (error) {
-        throw new Error(error.message);
-      }
-
-      balanceApplied = true;
-    }
-
-    const endMonthDeadline = getEndMonthDeadline(String(context.subscription.end_month));
-    const nextAllowedBillingAt =
-      context.subscription.status === 'active' && endMonthDeadline && nextBillingAt <= endMonthDeadline
-        ? nextBillingAt.toISOString()
-        : context.subscription.status === 'active' && !endMonthDeadline
-          ? nextBillingAt.toISOString()
-          : null;
-
-    const { error: subscriptionUpdateError } = await supabase
-      .from('user_subscriptions')
-      .update({
-        current_period_start_at: currentPeriodStartAt.toISOString(),
-        current_period_end_at: currentPeriodEndAt.toISOString(),
-        next_billing_at: nextAllowedBillingAt,
-      })
-      .eq('id', context.subscription.id);
-
-    if (subscriptionUpdateError) {
-      throw new Error(subscriptionUpdateError.message);
-    }
-
-    return payment as SubscriptionPayment;
-  } catch (error) {
-    if (pointsApplied) {
-      await supabase
-        .from('point_transactions')
-        .delete()
-        .eq('subscription_payment_id', payment.id);
-      await supabase
-        .from('users')
-        .update({ points_balance: fundingUser.points_balance })
-        .eq('id', context.subscription.user_id);
-    }
-
-    if (balanceApplied) {
-      await supabase.rpc('add_user_wallet_balance', { p_user_id: context.subscription.user_id, p_amount: funding.balanceUsed });
-    }
-
-    await supabase
-      .from('subscription_payments')
-      .delete()
-      .eq('id', payment.id);
-
-    throw error;
-  }
-}
-
-export async function cancelSubscriptionPayment(
-  supabase: AdminSupabase,
-  paymentId: string,
-  actorId: string
-) {
-  const { data: payment, error: paymentError } = await supabase
-    .from('subscription_payments')
-    .select(
-      'id, user_id, user_subscription_id, amount, payment_status, points_used, balance_used, cash_due_amount'
-    )
-    .eq('id', paymentId)
-    .single();
-
-  if (paymentError || !payment) {
-    throw new Error(paymentError?.message ?? 'サブスク支払が見つかりません');
-  }
-
-  if (payment.payment_status === 'cancelled') {
-    throw new Error('このサブスク支払はすでにキャンセルされています');
-  }
-
-  const { data: subscription, error: subscriptionError } = await supabase
-    .from('user_subscriptions')
-    .select('id, status')
-    .eq('id', payment.user_subscription_id)
-    .single();
-
-  if (subscriptionError || !subscription) {
-    throw new Error(subscriptionError?.message ?? '契約情報が見つかりません');
-  }
-
-  if (subscription.status === 'active') {
-    throw new Error('先に解約してください');
-  }
-
-  const fundingUser =
-    payment.balance_used > 0 ? await fetchSubscriptionFundingUser(supabase, payment.user_id) : null;
-
-  if (payment.points_used > 0) {
-    const { error } = await supabase.rpc('record_point_transaction', {
-      p_user_id: payment.user_id,
-      p_delta: payment.points_used,
-      p_reason_type: 'subscription_refund',
-      p_charge_request_id: null,
-      p_order_id: null,
-      p_note: `サブスク支払取消 ${payment.points_used}pt`,
-      p_created_by: actorId,
-      p_subscription_payment_id: payment.id,
-    });
-
-    if (error) {
-      throw new Error(error.message);
-    }
-  }
-
-  if (payment.balance_used > 0) {
-    const { error } = await supabase.rpc('add_user_wallet_balance', { p_user_id: payment.user_id, p_amount: payment.balance_used });
-
-    if (error) {
-      throw new Error(error.message);
-    }
-  }
-
-  if (payment.cash_due_amount > 0) {
-    await supabase
-      .from('cashbox_entries')
-      .delete()
-      .eq('subscription_payment_id', payment.id);
-  }
-
-  const { error: updateError } = await supabase
-    .from('subscription_payments')
-    .update({
-      payment_status: 'cancelled',
-    })
-    .eq('id', payment.id);
-
-  if (updateError) {
-    throw new Error(updateError.message);
-  }
-
-  await recomputeUserSubscriptionState(supabase, payment.user_subscription_id);
+  return payment as SubscriptionPayment;
 }
