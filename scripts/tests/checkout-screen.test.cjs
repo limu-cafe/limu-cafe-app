@@ -112,7 +112,7 @@ test('the checkout page no longer offers a card option or resets the timing in a
   // Both languages explain the limit and what is left.
   assert.match(source, /pay-later limit of \$\{yen\(limit\)\}/);
   assert.match(source, /後払いの上限（\$\{yen\(limit\)\}）を超えるため注文できません/);
-  assert.match(source, /body\.code === 'deferred_limit_exceeded'/);
+  assert.match(source, /deferredLimitRejection\(status, body\)/);
 });
 
 test('the switch to the balance is reported only when the allowance is what forced it', () => {
@@ -276,4 +276,32 @@ test('the charge page shows the allowance, blocks amounts above it and offers no
   // Both languages.
   has('You can top up ${yen(remaining)} more');
   has('あと ${yen(remaining)} までチャージできます');
+});
+
+test('the over-limit answer is recognised only as a 409 with its code, and its figures are checked', () => {
+  const { deferredLimitRejection } = load('lib/deferred-limit.ts');
+  assert.deepEqual(plain(deferredLimitRejection(409, { error: 'x', code: 'deferred_limit_exceeded', limit: 10000, remaining: 1000 })), { limit: 10000, remaining: 1000 });
+  assert.deepEqual(plain(deferredLimitRejection(409, { code: 'deferred_limit_exceeded', limit: 10000, remaining: 0 })), { limit: 10000, remaining: 0 });
+  // Missing or broken figures still count as the limit, without numbers.
+  for (const body of [{ code: 'deferred_limit_exceeded' }, { code: 'deferred_limit_exceeded', limit: '10000', remaining: -1 }, { code: 'deferred_limit_exceeded', limit: 1.5, remaining: NaN }]) {
+    assert.deepEqual(plain(deferredLimitRejection(409, body)), { limit: null, remaining: null });
+  }
+  for (const [status, body] of [[409, { error: '在庫が不足しています' }], [500, { code: 'deferred_limit_exceeded', limit: 10000, remaining: 0 }], [400, { code: 'deferred_limit_exceeded' }], [409, null], [409, 'deferred_limit_exceeded'], [null, null]]) {
+    assert.equal(deferredLimitRejection(status, body), null, `${status} ${JSON.stringify(body)}`);
+  }
+});
+
+test('the charge page handles an over-limit 409 in both languages and keeps the other errors', () => {
+  const source = fs.readFileSync(path.join(root, 'app/charge/page.tsx'), 'utf8');
+  const has = (text) => assert.ok(source.includes(text), text);
+  has('const limitRejection = deferredLimitRejection(res.status, payload);');
+  // The confirmation closes and the allowance is read again (in the catch block).
+  assert.match(source, /if \(limitRejection\) \{\s*setShowConfirmation\(false\);\s*throw new Error\(copy\.limitExceeded\(limitRejection\.remaining, limitRejection\.limit\)\);/);
+  assert.match(source, /catch \(e: any\) \{\s*toast\.error\(e\.message\);\s*void loadAllowance\(\);/);
+  // Any other failure, including today's 500, still shows the API's message.
+  has('if (!res.ok) throw new Error(payload?.error ?? copy.chargeFailed);');
+  has('後払いの上限（${yen(limit)}）を超えるためチャージできません。チャージできるのはあと ${yen(remaining)} までです');
+  has('後払いの上限（${yen(limit)}）に達しているため、精算するまでチャージできません');
+  has('This top-up would exceed the pay-later limit of ${yen(limit)}. You can top up ${yen(remaining)} more.');
+  has('You have reached the pay-later limit of ${yen(limit)}. Settle your deferred balance before topping up.');
 });
