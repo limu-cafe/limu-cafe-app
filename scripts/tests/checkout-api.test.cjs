@@ -20,7 +20,7 @@ function fixture(options = {}) {
       createClient:async()=>({auth:{getUser:async()=>({data:{user:options.signedOut?null:{id:user}}})}}),
       createAdminClient:()=>({rpc:async(name,args)=>{writes.push({name,args:JSON.parse(JSON.stringify(args))}); return options.result??{data:{ok:true,order_id:'order1',user_name:'利用者',items:[{item_name:'お茶',item_price:130,quantity:2}],total_amount:260,payment_method:'balance',low_stock_items:[]}};}}),
     },
-    '@/lib/slack': Object.fromEntries(['notifyNewOrder','notifyCashOrderPending','notifyLowStock'].map(n=>[n,async p=>{notifications.push({name:n,args:JSON.parse(JSON.stringify(p))}); if(options.notificationFailure) throw Error('notification unavailable');}])),
+    '@/lib/slack': Object.fromEntries(['notifyNewOrder','notifyCashOrderPending','notifyLowStock'].map(n=>[n,async p=>{notifications.push({name:n,args:JSON.parse(JSON.stringify(p))}); if(options.notificationFailure===true||(options.failing??[]).includes(n)) throw Error('notification unavailable');}])),
   };
   function load(file) {
     if(modules.has(file)) return modules.get(file).exports;
@@ -95,4 +95,14 @@ test('the response is returned before any Slack notification is sent',async()=>{
 test('rejected orders queue no work for after the response',async()=>{
   const failed=fixture({result:{error:{code:'P0001',message:'fixture error'}}});await failed.POST(request());assert.equal(failed.deferred.length,0);
   const invalid=fixture();await invalid.POST(request({...body,items:[]}));assert.equal(invalid.deferred.length,0);
+});
+test('one failed notification does not keep the remaining notifications from being sent',async()=>{
+  const result={data:{ok:true,order_id:'order1',user_name:'利用者',items:[{item_name:'お茶',item_price:130,quantity:2}],total_amount:260,payment_method:'cash',low_stock_items:[{name:'お茶',stock:1,stock_alert_threshold:3},{name:'水',stock:0,stock_alert_threshold:2}]}};
+  for (const failing of [['notifyNewOrder'],['notifyCashOrderPending'],['notifyNewOrder','notifyLowStock']]) {
+    const f=fixture({result,failing});const r=await f.POST(request());assert.equal(r.status,200);
+    await f.flush();
+    assert.deepEqual(f.notifications.map(n=>n.name),['notifyNewOrder','notifyCashOrderPending','notifyLowStock','notifyLowStock'],failing.join());
+    assert.deepEqual(f.notifications.slice(2).map(n=>n.args.itemName),['お茶','水']);
+    assert.equal(f.writes.length,1);
+  }
 });
