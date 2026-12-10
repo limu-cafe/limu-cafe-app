@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -19,13 +19,27 @@ import type { User } from '@/types';
 import { useUserLocale } from '@/components/user/UserLocaleProvider';
 import { getItemDisplayName } from '@/lib/item-display';
 import { clampPointsToUse } from '@/lib/points';
-import { CheckoutSubmission, resolvePaymentTiming, type PaymentTiming } from '@/lib/checkout';
+import {
+  browserSessionStorage,
+  CheckoutSubmission,
+  checkoutOutcome,
+  resolvePaymentTiming,
+  type PaymentTiming,
+} from '@/lib/checkout';
 import type { DeferredAllowance } from '@/lib/deferred-limit';
 import { playSuccessSound } from '@/lib/ui-sounds';
 import { isItemLowStock, isItemOutOfStock } from '@/lib/item-stock';
 
 // Deferred orders are settled in cash; the database still accepts the other category.
 const deferredSettlementMethod = 'cash' as const;
+
+type CheckoutOrder = {
+  items: { item_id: string; item_name: string; item_price: number; quantity: number; subtotal: number }[];
+  total_amount: number;
+  points_used: number;
+  payment_method: 'balance' | 'deferred';
+  deferred_settlement_method: typeof deferredSettlementMethod | null;
+};
 const yen = (amount: number) => `¥${amount.toLocaleString()}`;
 
 export default function CheckoutPage() {
@@ -40,7 +54,9 @@ export default function CheckoutPage() {
   const [pointsToUse, setPointsToUse] = useState('');
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [loading, setLoading] = useState(false);
-  const submission = useRef(new CheckoutSubmission());
+  // Created once per page load. It reads an order whose outcome was unknown from
+  // sessionStorage, so a reload resends that order instead of starting a new one.
+  const [submission] = useState(() => new CheckoutSubmission<CheckoutOrder>(browserSessionStorage()));
 
   const copy =
     locale === 'en'
@@ -72,13 +88,24 @@ export default function CheckoutPage() {
           deferred: 'Pay later',
           deferredDescription: 'Add the remaining amount to your deferred balance',
           deferredRemaining: (remaining: number, limit: number) =>
-            `You can pay later for up to ${yen(remaining)} more (limit ${yen(limit)})`,
+            remaining > 0
+              ? `You can pay later for up to ${yen(remaining)} more (limit ${yen(limit)})`
+              : `You have reached the pay-later limit of ${yen(limit)}.`,
           deferredOverLimit: (remaining: number, limit: number) =>
-            `This would exceed the pay-later limit of ${yen(limit)}. You can pay later for up to ${yen(remaining)} more.`,
+            remaining > 0
+              ? `This would exceed the pay-later limit of ${yen(limit)}. You can pay later for up to ${yen(remaining)} more.`
+              : `You have reached the pay-later limit of ${yen(limit)}. Settle your deferred balance to pay later again.`,
           limitExceeded: (remaining: number | null, limit: number | null) =>
             remaining === null || limit === null
               ? 'This order would exceed the pay-later limit.'
-              : `This order would exceed the pay-later limit of ${yen(limit)}. You can pay later for up to ${yen(remaining)} more.`,
+              : remaining > 0
+                ? `This order would exceed the pay-later limit of ${yen(limit)}. You can pay later for up to ${yen(remaining)} more.`
+                : `You have reached the pay-later limit of ${yen(limit)}, so this order cannot be paid later. Settle your deferred balance to pay later again.`,
+          switchedForLimit: 'Using your prepaid balance because paying later would exceed the pay-later limit.',
+          orderUncertain:
+            'We could not confirm whether your order went through. Check your order history, or press the button again to resend the same order.',
+          resendingPending: (method: string) =>
+            `We could not confirm your previous order, so the same order (${method}) will be sent again. If it already went through, that order is shown instead of placing a new one.`,
           noPaymentAvailable:
             'Your balance is not enough and this order would exceed the pay-later limit. Remove some items, use more points, or settle your deferred balance first.',
           cash: 'Cash',
@@ -124,13 +151,24 @@ export default function CheckoutPage() {
           deferred: '後払い',
           deferredDescription: '残額を後払い残高に追加します',
           deferredRemaining: (remaining: number, limit: number) =>
-            `あと ${yen(remaining)} まで後払いにできます（上限 ${yen(limit)}）`,
+            remaining > 0
+              ? `あと ${yen(remaining)} まで後払いにできます（上限 ${yen(limit)}）`
+              : `後払いの上限（${yen(limit)}）に達しています`,
           deferredOverLimit: (remaining: number, limit: number) =>
-            `後払いの上限（${yen(limit)}）を超えます。後払いにできるのはあと ${yen(remaining)} までです`,
+            remaining > 0
+              ? `後払いの上限（${yen(limit)}）を超えます。後払いにできるのはあと ${yen(remaining)} までです`
+              : `後払いの上限（${yen(limit)}）に達しています。精算すると後払いにできます`,
           limitExceeded: (remaining: number | null, limit: number | null) =>
             remaining === null || limit === null
               ? '後払いの上限を超えるため注文できません'
-              : `後払いの上限（${yen(limit)}）を超えるため注文できません。後払いにできるのはあと ${yen(remaining)} までです`,
+              : remaining > 0
+                ? `後払いの上限（${yen(limit)}）を超えるため注文できません。後払いにできるのはあと ${yen(remaining)} までです`
+                : `後払いの上限（${yen(limit)}）に達しているため、後払いでは注文できません。精算すると後払いにできます`,
+          switchedForLimit: '後払いの上限を超えるため、残高払いにしています',
+          orderUncertain:
+            '注文が完了したか確認できませんでした。注文履歴を確認するか、もう一度ボタンを押すと同じ内容で送り直します',
+          resendingPending: (method: string) =>
+            `前回の注文の結果を確認できなかったため、同じ内容（${method}）で送り直します。すでに完了していれば、新しく注文せずにその注文を表示します`,
           noPaymentAvailable:
             '残高が足りず、後払いの上限も超えるため注文できません。商品を減らすか、ポイントを使うか、後払い分を精算してください',
           cash: '現金',
@@ -182,15 +220,44 @@ export default function CheckoutPage() {
   const remainingAfterPoints = Math.max(0, orderTotal - safePointsToUse);
   const hasEnoughBalance = user ? user.balance >= remainingAfterPoints : false;
   const {
-    timing: paymentTiming,
+    timing: resolvedTiming,
     deferredAvailable,
     canOrder,
+    switchedForLimit,
   } = resolvePaymentTiming({
     chosen: chosenTiming,
     due: remainingAfterPoints,
     balance: user?.balance ?? 0,
     deferredRemaining: allowance ? allowance.remaining : null,
   });
+
+  const buildOrder = (): CheckoutOrder => {
+    const paymentMethod =
+      remainingAfterPoints <= 0 ? 'balance' : resolvedTiming === 'balance' ? 'balance' : 'deferred';
+    return {
+      items: items.map(({ item, quantity }) => ({
+        item_id: item.id,
+        item_name: item.name,
+        item_price: item.price,
+        quantity,
+        subtotal: item.price * quantity,
+      })),
+      total_amount: orderTotal,
+      points_used: safePointsToUse,
+      payment_method: paymentMethod,
+      deferred_settlement_method: paymentMethod === 'deferred' ? deferredSettlementMethod : null,
+    };
+  };
+  // An earlier attempt of this same cart and points whose outcome is unknown. It is
+  // sent again unchanged, so the screen shows its payment method, not the computed one.
+  const pendingOrder = submission.pendingFor({
+    items: items.map(({ item, quantity }) => ({ item_id: item.id, quantity })),
+    total_amount: orderTotal,
+    points_used: safePointsToUse,
+  });
+  const paymentTiming: PaymentTiming = pendingOrder
+    ? pendingOrder.payment_method === 'deferred' ? 'deferred' : 'balance'
+    : resolvedTiming;
 
   if (!hasHydrated) {
     return (
@@ -243,47 +310,47 @@ export default function CheckoutPage() {
     if (!user) return;
     setLoading(true);
 
-    const paymentMethod =
-      remainingAfterPoints <= 0 ? 'balance' : paymentTiming === 'balance' ? 'balance' : 'deferred';
-
-    const order = {
-      items: items.map(({ item, quantity }) => ({
-        item_id: item.id,
-        item_name: item.name,
-        item_price: item.price,
-        quantity,
-        subtotal: item.price * quantity,
-      })),
-      total_amount: orderTotal,
-      points_used: safePointsToUse,
-      payment_method: paymentMethod,
-      deferred_settlement_method:
-        paymentMethod === 'deferred' ? deferredSettlementMethod : null,
-    };
+    // The same order keeps the same request ID until it succeeds. When the outcome of
+    // an earlier attempt of this cart is unknown, that exact attempt is sent again with
+    // its ID (even if the payment method computed now differs), so a retry after a lost
+    // response returns the first result instead of ordering twice.
+    const { order, requestId } = submission.prepare(buildOrder());
+    const paymentMethod = order.payment_method;
 
     try {
-      // The same order keeps the same request ID until it succeeds, so a retry after
-      // a lost response returns the first result instead of ordering twice.
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...order, request_id: submission.current.requestId(order) }),
-      });
+      let status: number | null = null;
+      let body: any = null;
+      try {
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...order, request_id: requestId }),
+        });
+        status = res.status;
+        body = await res.json().catch(() => null);
+      } catch {
+        // No answer: the order may or may not have been committed.
+      }
 
-      if (!res.ok) {
-        const err = await res.json();
-        if (err.code === 'deferred_limit_exceeded') {
+      const outcome = checkoutOutcome(status, body);
+      if (outcome === 'uncertain') {
+        submission.uncertain(order, requestId);
+        throw new Error(body?.error ?? copy.orderUncertain);
+      }
+      if (outcome === 'rejected') {
+        submission.settle(order, 'rejected');
+        if (body.code === 'deferred_limit_exceeded') {
           // Another order or top-up used the allowance in the meantime: show the new figure.
           setShowConfirmation(false);
           void loadAllowance();
-          throw new Error(copy.limitExceeded(err.remaining ?? null, err.limit ?? null));
+          throw new Error(copy.limitExceeded(body.remaining ?? null, body.limit ?? null));
         }
-        throw new Error(err.error ?? copy.orderFailed);
+        throw new Error(body.error ?? copy.orderFailed);
       }
 
-      const payload = await res.json();
+      const payload = body;
 
-      submission.current.complete(order);
+      submission.settle(order, 'success');
       clearCart();
       void playSuccessSound();
       toast.success(copy.orderDone);
@@ -458,9 +525,21 @@ export default function CheckoutPage() {
           )}
         </div>
 
-        {user && !canOrder && (
+        {user && !canOrder && !pendingOrder && (
           <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {copy.noPaymentAvailable}
+          </p>
+        )}
+
+        {user && switchedForLimit && !pendingOrder && (
+          <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {copy.switchedForLimit}
+          </p>
+        )}
+
+        {pendingOrder && (
+          <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {copy.resendingPending(pendingOrder.payment_method === 'deferred' ? copy.deferred : copy.balance)}
           </p>
         )}
 
@@ -485,7 +564,8 @@ export default function CheckoutPage() {
 
         <button
           onClick={() => setShowConfirmation(true)}
-          disabled={loading || !canOrder}
+          // A kept order whose outcome is unknown can always be sent again: the server decides.
+          disabled={loading || !user || (!canOrder && !pendingOrder)}
           className="btn-primary flex w-full items-center justify-center gap-2 py-4 text-base"
         >
           {copy.reviewButton}
@@ -499,6 +579,11 @@ export default function CheckoutPage() {
                 <div className="section-kicker">{copy.heroKicker}</div>
                 <h2 className="font-display text-3xl font-bold text-espresso">{copy.reviewTitle}</h2>
                 <p className="text-sm text-espresso-500">{copy.reviewSubtitle}</p>
+                {pendingOrder && (
+                  <p className="text-sm text-amber-800">
+                    {copy.resendingPending(pendingOrder.payment_method === 'deferred' ? copy.deferred : copy.balance)}
+                  </p>
+                )}
               </div>
 
               <div className="mt-5 space-y-4">
