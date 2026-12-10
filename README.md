@@ -718,3 +718,6 @@ DBテストは `scripts/tests/checkout-limit-idempotency-db.test.cjs` です。P
 - 後払いの精算方法の選択（現金／クレカ）は画面から外しました。後払いの注文は `deferred_settlement_method: "cash"` で送ります。DB の区分 `stripe` と、管理画面・注文完了画面の表示は残しています
 
 チャージ画面（`app/charge/page.tsx`）も同じ `/api/deferred-limit` で残りの枠を表示し、枠を超える金額では確認画面へ進めません。クレジットカード（Stripe 準備中）の選択肢は外しました。チャージ API に送る内容（`{ amount, method: "cash" }`）は変えていません。
+
+- チャージの上限は、画面での案内のみです。チャージ API（`/api/charge`）と DB 関数（`apply_immediate_charge_to_deferred`）は、まだ上限を確かめません（A が対応予定）
+- チャージ API が上限を確かめるようになったときに備えて、画面は注文 API と同じ形の 409（`code: "deferred_limit_exceeded"`、`limit`・`remaining`）を扱います。日本語・英語の文言で知らせ、確認画面を閉じ、枠を読み直します。それ以外の失敗（今の 500 を含む）は、これまでどおり API のメッセージを出します。応答を読む処理は `lib/deferred-limit.ts` の `deferredLimitRejection` で、注文画面と共通です
