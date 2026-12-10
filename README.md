@@ -669,7 +669,13 @@ DBテストは `scripts/tests/deferred-limit-db.test.cjs` です。PGlite は接
 
 ## 注文の上限確認と再試行ID
 
-`checkout_order` は、後払いで実際に `deferred_balance` へ足す額（ポイントを引いた残り）だけを `check_deferred_limit` で確かめます。残高払い・現金・ポイントだけの注文は上限に関係なく通ります。上限を超えると `LM001` になり、注文 API（`/api/orders`）は 409 でそのメッセージを返します。
+`checkout_order` は、後払いで実際に `deferred_balance` へ足す額（ポイントを引いた残り。ポイントは持っている分までに丸めた後）だけを確かめます。精算方法（現金・カード）に関係なく、後払いなら確かめます。残高払い・現金・ポイントだけの注文は上限に関係なく通ります。上限を超えると `LM001` になり、注文 API（`/api/orders`）は 409 でそのメッセージを返します。
+
+`checkout_order` は、関数の初めに `lock_user_collection_context` で利用者の行を固定しているので、上限の判定にはロックを取らない内部版の `app_private.assert_deferred_limit_locked` を使います。`check_deferred_limit` を呼ぶと同じロックをもう一度取ることになり、その間に確定した同じ利用者の注文を、管理者の `refund_order`・`record_cash_collection` と取り合ってデッドロックし得るためです。
+
+同じ ID の再送は、上限の確認より前に1回目の結果を返します。1回目の後で後払い残高が上限を超えていても、再送は `LM001` になりません。
+
+運用開始前のリセット用 SQL（`supabase/manual/prelaunch_reset_preserve_master.sql`）は `checkout_operations` も空にします。
 
 注文の送信には再試行ID（`request_id`）が付きます。仕組みは入荷（`record_stock_restock`）と同じです。
 
