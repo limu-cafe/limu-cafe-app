@@ -1,17 +1,21 @@
 name: CI
 
+# Work branches are pushed without opening a PR, so every push runs the checks.
+# PRs into debug/main still run them, and workflow_dispatch allows a manual rerun.
 on:
+  push:
+    branches:
+      - '**'
   pull_request:
     branches:
       - debug
       - main
-  push:
-    branches:
-      - debug
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# One run per branch (or PR): a newer push cancels the older run that is still going.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,9 +27,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # The Node version lives only in .nvmrc.
       - uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
 
       - run: npm ci
