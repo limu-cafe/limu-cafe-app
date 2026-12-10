@@ -15,6 +15,7 @@
 -- - price_watches は残ります。不要なら別途削除してください
 
 truncate table
+  public.checkout_operations,
   public.legacy_transfer_requests,
   public.legacy_purchase_history,
   public.favorite_items,
