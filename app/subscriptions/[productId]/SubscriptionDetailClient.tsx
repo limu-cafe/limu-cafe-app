@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { CalendarClock, Coins, CreditCard, Repeat2, Wallet } from 'lucide-react';
 import { useUserLocale } from '@/components/user/UserLocaleProvider';
+import SubscriptionBalancePayment from '@/components/SubscriptionBalancePayment';
 import type {
   SubscriptionPayment,
   SubscriptionPaymentPriority,
@@ -478,6 +479,18 @@ export default function SubscriptionDetailClient({
                       </span>
                     )}
                   </div>
+                  {product.balance_enabled && profile && payment.payment_status === 'pending_cash_settlement' && payment.cash_due_amount > 0 && (
+                    <div className="mt-3">
+                      <SubscriptionBalancePayment
+                        paymentId={payment.id}
+                        title={getSubscriptionDisplayName(product, locale)}
+                        period={`${payment.billing_period_start_at.slice(0, 10)} – ${payment.billing_period_end_at.slice(0, 10)}`}
+                        amount={payment.cash_due_amount}
+                        balance={profile.balance}
+                        locale={locale}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
