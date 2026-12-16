@@ -7,7 +7,7 @@ const maxStocktakeItems = 200;
 export const stocktakeReasons = { unknown_loss: '不明ロス', discard: '廃棄', input_error: '入力ミスの訂正' } as const;
 export type StocktakeReason = keyof typeof stocktakeReasons;
 
-export type StocktakeItem = { id: string; name: string; stock: number; is_available: boolean };
+export type StocktakeItem = { id: string; name: string; is_available: boolean; last_counted_at: string | null };
 /** expected_stock is the stock on record when the count was entered. No reason means unknown loss. */
 export type StocktakeEntry = { item_id: string; expected_stock: number; actual_count: number; reason?: StocktakeReason };
 export type StocktakeInput = { note: string; entries: StocktakeEntry[] };
