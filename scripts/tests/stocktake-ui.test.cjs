@@ -76,3 +76,20 @@ test('one editing session reads the stock once, and a count cannot be confirmed 
   assert.ok(text(h.render()).includes('記録 21 → 実数 18'));
   assert.equal(writes(h).length, 0);
 });
+
+test('a record shows the category and the counted difference, and older records stay readable', () => {
+  const record = {
+    ok: true, request_id: water, created_at: '2026-12-16T00:00:00Z', actor_name: '記録者', item_count: 2, changed_count: 2, note: '',
+    entries: [
+      { item_id: water, item_name: '水2L', expected_stock: 16, actual_count: 14, difference: -2, reason: 'discard', stock_before: 13, stock_after: 11 },
+      { item_id: tea, item_name: '緑茶2L', stock_before: 21, stock_after: 19 },
+    ],
+  };
+  const h = fixture('app/admin/stock/StocktakeHistory.tsx', { record }, '', { '@/components/admin/ObjectRelatedRecords': { recordDate: String } }, 'StocktakeReceipt');
+  const expand = node => Array.isArray(node) ? node.map(expand) : !node || typeof node !== 'object' ? node
+    : typeof node.type === 'function' ? expand(node.type(node.props)) : { ...node, props: { ...node.props, children: expand(node.props.children) } };
+  const shown = text(expand(h.render()));
+  assert.ok(shown.includes('記録 16 → 実数 14'));
+  assert.ok(shown.includes('廃棄 · 在庫 13 → 11'));
+  assert.ok(shown.includes('21 → 19(−2)'));
+});
