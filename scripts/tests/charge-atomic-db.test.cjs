@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const root = path.resolve(__dirname, '../..');
 const req = require('node:module').createRequire(path.join(root, 'package.json'));
 const ts = req('typescript');
-const { PGlite } = req('@electric-sql/pglite');
+const { PGlite } = req(process.env.PGLITE_MODULE || '@electric-sql/pglite');
 
 const ids = Array.from({ length: 10 }, (_, i) => `40000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`);
 const [user, other, admin, reqId1, reqId2] = ids;

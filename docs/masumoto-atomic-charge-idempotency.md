@@ -11,7 +11,7 @@
 ## 変更したファイルと内容
 
 ### 1. DBマイグレーション
-- `supabase/migrations/20261208140000_atomic_charge_idempotency.sql`
+- `supabase/migrations/20261217153000_atomic_charge_idempotency.sql`
   - `public.charge_operations(request_id uuid primary key, payload jsonb not null, result jsonb, created_at timestamptz)` テーブルを新設（入荷の `stock_restock_operations`・注文の `checkout_operations` と同じ方式、RLS有効・`service_role` 限定）
   - `public.create_immediate_charge(p_user_id uuid, p_amount integer, p_method text, p_request_id uuid default null)` を新設（`security invoker`, `set search_path = ''`, `service_role` 限定）
     - `p_request_id` が指定されている場合：同じIDが再送されたら1回目の結果を `replayed: true` 付きで返し二重登録しない。同じIDで金額・方法・利用者が異なる場合は `22023` エラーで拒否
@@ -62,5 +62,5 @@
   - `app/charge/page.tsx` で `lib/charge.ts` の `ChargeSubmission` を使い、`POST /api/charge` のボディに `request_id` を付けて送信し、成功時に `complete` を呼ぶ数行を足す
 
 ### マイグレーション・PR前チェック
-- マージ前に他メンバーのマイグレーション日時（現在 `20261208140000`）と前後しないか声をかけ合ってください。
+- マージ前に他メンバーのマイグレーション日時（現在 `20261217153000`）と前後しないか声をかけ合ってください。
 - PR前に `npm run verify`（型検査・テスト・ビルド）の通過を確認してください。
