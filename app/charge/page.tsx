@@ -7,6 +7,7 @@ import { Banknote, ChevronRight, CheckCircle2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useUserLocale } from '@/components/user/UserLocaleProvider';
 import { playSuccessSound } from '@/lib/ui-sounds';
+import { ChargeSubmission } from '@/lib/charge';
 import { deferredLimitRejection, type DeferredAllowance } from '@/lib/deferred-limit';
 
 const PRESET_AMOUNTS = [500, 1000, 2000, 3000, 5000];
@@ -21,6 +22,7 @@ export default function ChargePage() {
   const [allowance, setAllowance] = useState<DeferredAllowance | null>(null);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [submission] = useState(() => new ChargeSubmission());
   const copy =
     locale === 'en'
       ? {
@@ -109,27 +111,34 @@ export default function ChargePage() {
   const overAllowance = allowance !== null && typeof amount === 'number' && amount > allowance.remaining;
 
   const handleCharge = async () => {
+    if (loading) return;
     if (!amount || amount < 100) {
       toast.error(copy.minAmount);
       return;
     }
     setLoading(true);
+    const input = { amount, method };
+    const request_id = submission.requestId(input);
     try {
       const res = await fetch('/api/charge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount, method }),
+        body: JSON.stringify({ amount, method, request_id }),
       });
       const payload = await res.json().catch(() => null);
-      // The charge API does not check the ceiling yet. Once it does, it answers 409
-      // with code 'deferred_limit_exceeded' like the order API: close the
-      // confirmation and say how much is left (the allowance is reloaded below).
+      // Clear the retry ID only on definite 4xx rejections; network errors and 5xx
+      // keep the same request_id so retrying never applies the top-up twice.
+      if (res.status >= 400 && res.status < 500) {
+        submission.complete(input);
+      }
       const limitRejection = deferredLimitRejection(res.status, payload);
       if (limitRejection) {
         setShowConfirmation(false);
         throw new Error(copy.limitExceeded(limitRejection.remaining, limitRejection.limit));
       }
       if (!res.ok) throw new Error(payload?.error ?? copy.chargeFailed);
+      if (!payload?.ok) throw new Error(copy.chargeFailed);
+      submission.complete(input);
       void playSuccessSound();
       toast.success(copy.successCash);
       if (payload?.reward_points > 0) {

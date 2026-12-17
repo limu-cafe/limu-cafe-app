@@ -270,8 +270,12 @@ test('the charge page shows the allowance, blocks amounts above it and offers no
   has('amount > allowance.remaining');
   has('disabled={!amount || loading || overAllowance}');
   has('disabled={allowance !== null && a > allowance.remaining}');
-  // The request the charge API receives is unchanged.
-  has('body: JSON.stringify({ amount, method })');
+  // Top-up submission attaches a retry request_id via ChargeSubmission.
+  has('new ChargeSubmission()');
+  has('const request_id = submission.requestId(input);');
+  has('body: JSON.stringify({ amount, method, request_id })');
+  has('if (res.status >= 400 && res.status < 500) {');
+  has('submission.complete(input);');
   has("const method = 'cash' as const");
   // Both languages.
   has('You can top up ${yen(remaining)} more');
