@@ -3,8 +3,9 @@ import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
 import { parseChargeInput } from '@/lib/charge';
+import { parseDeferredLimitDetail } from '@/lib/deferred-limit';
 
-function chargeFailure(error: { code?: string; message?: string }) {
+function chargeFailure(error: { code?: string; message?: string; details?: unknown }) {
   const code = error.code ?? '';
   if (['PGRST202', '42883', '42P01', '42703'].includes(code)) {
     return NextResponse.json(
@@ -30,7 +31,17 @@ function chargeFailure(error: { code?: string; message?: string }) {
       { status: 404 }
     );
   }
-  if (['P0001', 'LM001'].includes(code)) {
+  if (code === 'LM001') {
+    return NextResponse.json(
+      {
+        error: error.message ?? '後払いの上限を超えるためチャージできません',
+        code: 'deferred_limit_exceeded',
+        ...parseDeferredLimitDetail(error.details),
+      },
+      { status: 409 }
+    );
+  }
+  if (code === 'P0001') {
     return NextResponse.json(
       { error: error.message ?? 'チャージを受け付けできませんでした' },
       { status: 409 }
