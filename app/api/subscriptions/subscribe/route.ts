@@ -98,7 +98,6 @@ export async function POST(request: Request) {
       subscription: subscription as any,
       product: product as any,
       billedAt: now,
-      actorId: user.id,
     });
 
     revalidatePath('/subscriptions');
@@ -124,7 +123,9 @@ export async function POST(request: Request) {
       },
     });
   } catch (error: any) {
-    await adminSupabase.from('user_subscriptions').delete().eq('id', subscription.id);
+    // A lost response can follow a successful bill. Only discard a contract with no posted period.
+    await adminSupabase.from('user_subscriptions').delete()
+      .eq('id', subscription.id).is('current_period_start_at', null);
     return NextResponse.json(
       { error: error?.message ?? 'サブスク初回請求に失敗しました' },
       { status: 500 }
