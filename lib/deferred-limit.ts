@@ -21,3 +21,17 @@ export function parseDeferredLimitDetail(details: unknown): { limit: number; rem
     return null;
   }
 }
+
+/**
+ * Reads the 409 answer an API gives when the deferred ceiling would be exceeded:
+ * { code: 'deferred_limit_exceeded', limit, remaining }. The order API returns it
+ * today; the charge API will once its database function checks the ceiling.
+ * Returns null for any other answer. limit / remaining are null when missing.
+ */
+export function deferredLimitRejection(status: number | null, body: unknown): { limit: number | null; remaining: number | null } | null {
+  if (status !== 409 || !body || typeof body !== 'object') return null;
+  const value = body as Record<string, unknown>;
+  if (value.code !== 'deferred_limit_exceeded') return null;
+  const amount = (v: unknown) => (yen(v) && v >= 0 ? v : null);
+  return { limit: amount(value.limit), remaining: amount(value.remaining) };
+}

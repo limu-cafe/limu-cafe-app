@@ -26,7 +26,7 @@ import {
   resolvePaymentTiming,
   type PaymentTiming,
 } from '@/lib/checkout';
-import type { DeferredAllowance } from '@/lib/deferred-limit';
+import { deferredLimitRejection, type DeferredAllowance } from '@/lib/deferred-limit';
 import { playSuccessSound } from '@/lib/ui-sounds';
 import { isItemLowStock, isItemOutOfStock } from '@/lib/item-stock';
 
@@ -339,11 +339,12 @@ export default function CheckoutPage() {
       }
       if (outcome === 'rejected') {
         submission.settle(order, 'rejected');
-        if (body.code === 'deferred_limit_exceeded') {
+        const limitRejection = deferredLimitRejection(status, body);
+        if (limitRejection) {
           // Another order or top-up used the allowance in the meantime: show the new figure.
           setShowConfirmation(false);
           void loadAllowance();
-          throw new Error(copy.limitExceeded(body.remaining ?? null, body.limit ?? null));
+          throw new Error(copy.limitExceeded(limitRejection.remaining, limitRejection.limit));
         }
         throw new Error(body.error ?? copy.orderFailed);
       }
