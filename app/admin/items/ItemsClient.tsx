@@ -10,6 +10,7 @@ import toast from 'react-hot-toast';
 import { useRouter, useSearchParams } from 'next/navigation';
 import ObjectWorkspace, { useObjectSelection } from '@/components/admin/ObjectWorkspace';
 import ProductRestock from '@/components/admin/ProductRestock';
+import { readIntegerInput } from '@/lib/numeric-input';
 import StockAdjustment from '@/components/admin/StockAdjustment';
 import StockReceiptHistory from '@/components/admin/StockReceiptHistory';
 import {purchaseEntryHref} from '@/lib/purchase-navigation';
@@ -38,6 +39,7 @@ const EMPTY_FORM = {
   image_url: '',
   is_available: true,
   is_unlimited_stock: false,
+  resume_stock: '',
 };
 
 const FIELD_CLASS =
@@ -114,6 +116,7 @@ export default function ItemsClient({ items, categories, orderSettings }: Props)
       image_url: item.image_url ?? '',
       is_available: item.is_available,
       is_unlimited_stock: item.is_unlimited_stock,
+      resume_stock: '',
     });
     setShowForm(true);
   };
@@ -121,6 +124,13 @@ export default function ItemsClient({ items, categories, orderSettings }: Props)
   const handleSubmit = async () => {
     if (!form.name.trim() || !form.price) {
       toast.error('商品名と価格を入力してください');
+      return;
+    }
+
+    const resumes = Boolean(editing?.is_unlimited_stock) && !form.is_unlimited_stock;
+    const stock = readIntegerInput(form.resume_stock);
+    if (resumes && !(stock >= 0 && stock <= 2147483647)) {
+      toast.error('今の在庫数を0以上の整数で入力してください');
       return;
     }
 
@@ -139,6 +149,7 @@ export default function ItemsClient({ items, categories, orderSettings }: Props)
         image_url: form.image_url.trim() || null,
         is_available: form.is_available,
         is_unlimited_stock: form.is_unlimited_stock,
+        ...(resumes ? { stock } : {}),
       };
 
       const res = await fetch(editing ? `/api/items/${editing.id}` : '/api/items', {
@@ -150,7 +161,7 @@ export default function ItemsClient({ items, categories, orderSettings }: Props)
       const payload = await res.json();
       if (!res.ok) throw new Error(payload.error ?? '保存に失敗しました');
 
-      const savedItem = attachCategory(payload);
+      const savedItem = attachCategory(resumes ? payload.item : payload);
       setLocalItems((current) =>
         editing
           ? current.map((item) => (item.id === savedItem.id ? savedItem : item))
@@ -504,6 +515,20 @@ export default function ItemsClient({ items, categories, orderSettings }: Props)
                 />
                 在庫を管理しない（無限在庫）
               </label>
+              {editing?.is_unlimited_stock && !form.is_unlimited_stock && (
+                <Field label="今の在庫数（必須）" className="md:col-span-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
+                    required
+                    value={form.resume_stock}
+                    onChange={(event) => setForm((current) => ({ ...current, resume_stock: event.target.value }))}
+                    className={FIELD_CLASS}
+                  />
+                </Field>
+              )}
             </div>
 
             <div className="mt-6 flex items-center justify-end gap-3">

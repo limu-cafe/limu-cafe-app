@@ -5,11 +5,27 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import ObjectWorkspace, { useObjectSelection } from '@/components/admin/ObjectWorkspace';
 import { recordDate } from '@/components/admin/ObjectRelatedRecords';
-import type { StocktakeResult, StocktakeSummary } from '@/lib/stocktake';
+import { stocktakeReasons, type StocktakeResult, type StocktakeRow, type StocktakeSummary } from '@/lib/stocktake';
 
 const number = (value: number) => value.toLocaleString('ja-JP');
 export function stockDifference(value: number) {
   return value === 0 ? '±0' : `${value < 0 ? '−' : '＋'}${number(Math.abs(value))}`;
+}
+
+/** Newer records keep the difference apart from the stock, which purchases may have changed. */
+function RowChange({ row }: { row: StocktakeRow }) {
+  const difference = row.difference ?? row.stock_after - row.stock_before;
+  const change = `${number(row.stock_before)} → ${number(row.stock_after)}`;
+  return <>
+    <span className="tabular-nums text-white">
+      {row.expected_stock === undefined || row.actual_count === undefined ? change
+        : `記録 ${number(row.expected_stock)} → 実数 ${number(row.actual_count)}`}
+      <span className="ml-2 text-gray-400">({stockDifference(difference)})</span>
+    </span>
+    {row.expected_stock !== undefined && difference !== 0 && <p className="w-full text-xs text-gray-400">
+      {stocktakeReasons[row.reason ?? 'unknown_loss']} · 在庫 {change}
+    </p>}
+  </>;
 }
 
 export function StocktakeReceipt({ record }: { record: StocktakeResult }) {
@@ -24,9 +40,7 @@ export function StocktakeReceipt({ record }: { record: StocktakeResult }) {
         <div className="flex flex-wrap justify-between gap-2">
           <Link prefetch={false} href={`/admin/items?item=${row.item_id}&view=stock`}
             className="wrap-break-word font-medium text-sky-300 underline underline-offset-4">{row.item_name}</Link>
-          <span className="tabular-nums text-white">{number(row.stock_before)} → {number(row.stock_after)}
-            <span className="ml-2 text-gray-400">({stockDifference(row.stock_after - row.stock_before)})</span>
-          </span>
+          <RowChange row={row}/>
         </div>
       </li>)}
     </ul>
