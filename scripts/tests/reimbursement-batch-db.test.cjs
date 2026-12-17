@@ -5,8 +5,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const id=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
 const [payer,other,actor,a,b,c,op]=[1,2,3,10,11,12,20].map(id);
-test('person-level advance settlement is atomic, replay-safe and compatible with historical ledgers',{skip:!process.env.PGLITE_MODULE},async t=>{
-  const {PGlite}=require(process.env.PGLITE_MODULE),db=new PGlite();t.after(()=>db.close());
+test('person-level advance settlement is atomic, replay-safe and compatible with historical ledgers',async t=>{
+  const {PGlite}=require(process.env.PGLITE_MODULE || '@electric-sql/pglite'),db=new PGlite();t.after(()=>db.close());
   await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
     CREATE TABLE users(id uuid PRIMARY KEY,name text,is_active boolean DEFAULT true,is_approved boolean DEFAULT true,balance integer DEFAULT 1000);
     CREATE TABLE items(id uuid PRIMARY KEY,stock integer DEFAULT 12);

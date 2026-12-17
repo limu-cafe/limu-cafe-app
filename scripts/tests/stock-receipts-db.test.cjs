@@ -3,8 +3,8 @@ const id=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
 const [actor,payer,a,b,unlimited]=[1,2,10,11,12].map(id),dir=path.resolve(__dirname,'../../supabase/migrations');
 // Isolated PostgreSQL, no network. PGlite serializes one connection; the ordered
 // scenarios below are not a multi-connection load/deadlock benchmark.
-test('one delivery preserves inventory, one receipt, the actual payer and the whole financial ledger',{skip:!process.env.PGLITE_MODULE},async t=>{
- const {PGlite}=require(process.env.PGLITE_MODULE),db=new PGlite();t.after(()=>db.close());
+test('one delivery preserves inventory, one receipt, the actual payer and the whole financial ledger',async t=>{
+ const {PGlite}=require(process.env.PGLITE_MODULE || '@electric-sql/pglite'),db=new PGlite();t.after(()=>db.close());
  await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
  CREATE TABLE users(id uuid PRIMARY KEY,name text,is_active boolean DEFAULT true,is_approved boolean DEFAULT true,balance int DEFAULT 1000,deferred_balance int DEFAULT 0,points_balance int DEFAULT 30);
  CREATE TABLE items(id uuid PRIMARY KEY,name text,stock int NOT NULL,is_available boolean DEFAULT true,is_unlimited_stock boolean DEFAULT false,updated_at timestamptz DEFAULT now());
