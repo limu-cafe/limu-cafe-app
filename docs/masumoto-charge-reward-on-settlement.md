@@ -9,7 +9,7 @@
 ## 変更したファイルと内容
 
 ### 1. DBマイグレーション
-- `supabase/migrations/20261208141000_charge_reward_on_settlement.sql`
+- `supabase/migrations/20261217154000_charge_reward_on_settlement.sql`
   - `public.create_immediate_charge(...)`
     - 申請時の `calculate_charge_reward_points` / `record_point_transaction` を削除し、`reward_points: 0` を返すように変更
   - `public.record_cash_collection(...)`（個別精算・未精算戻し）
@@ -65,5 +65,5 @@
 - 「チャージ特典ポイントの意図」は管理担当の方へ確認中です。もし回答の結果「申請時のまま」に戻すことになった場合は、**`masumoto/atomic-charge-idempotency` だけマージし、このブランチ（`masumoto/charge-reward-on-settlement`）は取り込まない**ことで綺麗に切り離せる構成になっています。
 
 ### マイグレーション・PR前チェック
-- マージ前に他メンバーのマイグレーション日時（現在 `20261208141000`）と前後しないか声をかけ合ってください。
+- マージ前に他メンバーのマイグレーション日時（現在 `20261217154000`）と前後しないか声をかけ合ってください。
 - PR前に `npm run verify`（型検査・テスト・ビルド）の通過を確認してください。
