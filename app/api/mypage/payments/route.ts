@@ -54,6 +54,7 @@ type UnifiedPaymentEntry =
       points_used: number;
       balance_used: number;
       cash_due_amount: number;
+      balance_payment_allowed: boolean;
     };
 
 export async function GET(request: Request) {
@@ -112,7 +113,7 @@ export async function GET(request: Request) {
     adminSupabase
       .from('subscription_payments')
       .select(
-        'id, amount, payment_method, payment_status, points_used, balance_used, cash_due_amount, billing_period_start_at, billing_period_end_at, created_at, subscription_product:subscription_products!subscription_payments_subscription_product_id_fkey(name, english_name)'
+        'id, amount, payment_method, payment_status, points_used, balance_used, cash_due_amount, billing_period_start_at, billing_period_end_at, created_at, subscription_product:subscription_products!subscription_payments_subscription_product_id_fkey(name, english_name, balance_enabled)'
       )
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
@@ -185,6 +186,7 @@ export async function GET(request: Request) {
     points_used: payment.points_used ?? 0,
     balance_used: payment.balance_used ?? 0,
     cash_due_amount: payment.cash_due_amount ?? 0,
+    balance_payment_allowed: payment.subscription_product?.balance_enabled === true,
   }));
 
   const entries = [...orderEntries, ...chargeEntries, ...settlementEntries, ...subscriptionEntries]

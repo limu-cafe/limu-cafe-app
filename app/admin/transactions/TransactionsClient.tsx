@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import OrderBalanceCollection from '@/components/admin/OrderBalanceCollection';
+import SubscriptionBalancePayment from '@/components/SubscriptionBalancePayment';
 import OrderRecord from '@/components/admin/OrderRecord';
 import { isPendingCashOrder, isPendingDeferredOrder, type AdminOrder } from '@/lib/admin-objects';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -14,6 +15,7 @@ type UserSummary = {
   id: string;
   name: string;
   avatar_url?: string | null;
+  balance?: number;
 };
 
 type OrderSummary = AdminOrder;
@@ -63,6 +65,7 @@ type SubscriptionPaymentSummary = {
     id: string;
     name: string;
     english_name?: string | null;
+    balance_enabled?: boolean;
   } | null;
   user_subscription?: {
     status: string;
@@ -310,8 +313,8 @@ export default function TransactionsClient({
       <form action="/admin/transactions" className="flex flex-wrap items-center gap-3 rounded-2xl border border-gray-800 bg-gray-900 p-4">
         {pendingOnly && <input type="hidden" name="state" value="pending"/>}
         <label htmlFor="transaction-user" className="text-sm text-gray-300">ユーザー</label>
-        <select key={selectedUserId ?? 'all'} id="transaction-user" name="user" defaultValue={selectedUserId ?? ''} className="max-w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white"><option value="">全員</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}{selectedUserId && !people.some((person) => person.id === selectedUserId) && <option value={selectedUserId}>選択中のユーザー</option>}</select>
-        <button className="rounded-xl bg-white px-4 py-2 text-sm text-gray-950">絞り込む</button>
+        <select key={selectedUserId ?? 'all'} id="transaction-user" name="user" defaultValue={selectedUserId ?? ''} onChange={event => event.currentTarget.form?.requestSubmit()} className="max-w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white"><option value="">全員</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}{selectedUserId && !people.some((person) => person.id === selectedUserId) && <option value={selectedUserId}>選択中のユーザー</option>}</select>
+        <noscript><button className="rounded-xl bg-white px-4 py-2 text-sm text-gray-950">絞り込む</button></noscript>
         {selectedUserId && <Link prefetch={false} href="/admin/transactions" className="text-sm text-gray-300 underline">全員に戻す</Link>}
         <p className="w-full text-xs text-gray-400">{selectedUserId ? '選択したユーザーの取引を表示中。' : '全員の取引を表示中。'}未処理の取引は期間に関係なく表示します。</p>
       </form>
@@ -426,6 +429,19 @@ export default function TransactionsClient({
                       {formatMoney(payment.cash_due_amount || payment.amount)}
                     </p>
                     <div className="flex flex-wrap gap-2 lg:justify-end">
+                      {payment.subscription_product?.balance_enabled && payment.user &&
+                        typeof payment.user.balance === 'number' && payment.cash_due_amount > 0 && (
+                        <SubscriptionBalancePayment
+                          paymentId={payment.id}
+                          title={payment.subscription_product.name}
+                          period={`${payment.billing_period_start_at.slice(0, 10)} – ${payment.billing_period_end_at.slice(0, 10)}`}
+                          amount={payment.cash_due_amount}
+                          balance={payment.user.balance}
+                          admin={{ memberName: payment.user.name }}
+                          disabled={Boolean(loading) || batchBusy}
+                          onBusyChange={setBatchBusy}
+                        />
+                      )}
                       <ActionButton
                         tone="success"
                         disabled={Boolean(loading) || batchBusy}
@@ -437,11 +453,11 @@ export default function TransactionsClient({
                                 method: 'POST',
                               }),
                             success: '精算済みにしました',
-                            confirmMessage: 'このサブスク現金支払を精算済みにしますか？',
+                            confirmMessage: `${payment.subscription_product?.name ?? 'サブスク'}の現金${formatMoney(payment.cash_due_amount)}を受け取りましたか？`,
                           })
                         }
                       >
-                        精算完了
+                        現金を受領
                       </ActionButton>
                       <ActionButton
                         tone="danger"
