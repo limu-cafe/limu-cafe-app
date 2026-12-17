@@ -12,6 +12,7 @@ const { PGlite } = req(process.env.PGLITE_MODULE || '@electric-sql/pglite');
 const ids = Array.from({ length: 12 }, (_, i) => `50000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`);
 const [user, admin, reqId1, reqId2, legacyChargeId, pendingChargeId] = ids;
 const migrationsDir = path.join(root, 'supabase/migrations');
+const plain = (value) => JSON.parse(JSON.stringify(value));
 
 function load(relative, mocks = {}) {
   const modules = new Map();
@@ -102,7 +103,7 @@ test('legacy pending charge approval route does not award reward points before c
     params: Promise.resolve({ id: pendingChargeId, action: 'approve' }),
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(rpcCalls, [
+  assert.deepEqual(plain(rpcCalls), [
     ['approve_pending_wallet_charge', { p_charge_id: pendingChargeId, p_actor_id: admin }],
   ]);
 });
