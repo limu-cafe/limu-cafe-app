@@ -648,3 +648,39 @@ node --test scripts/tests/item-order-db.test.cjs
 本番の体感時間やLCP改善率は未計測です。ローカルの画面確認は実コンポーネントに架空データを与え、保存先APIのない別サーバーで行います。購入全体・購入失敗時の在庫復元・精算処理の複数書き込みは今回トランザクション化していません。在庫追加の保証を、これらの処理全体へ一般化しないでください。
 
 2026-10-15の本番DBの読み取り監査では、既存の `settlements` / `price_watches` / `settlement_reminder_settings` にRLS未設定が報告されています。この変更では利用中のDB権限を一括変更していません。是正時は各テーブルの利用経路を確認して個別に検証してください（[Supabaseの該当診断](https://supabase.com/docs/guides/database/database-linter?lint=0013_rls_disabled_in_public)）。
+
+## 後払いの上限
+
+`users.deferred_balance`（未精算の借り。チャージと後払いの注文の両方が増やす）には上限があります。
+
+- 上限の金額は `public.deferred_balance_limit()` が返します（当面 10,000 円）。変えるときは、この関数を `create or replace` する新しいマイグレーションを1本追加します。金額をほかの場所に書かないでください
+- `public.check_deferred_limit(p_user_id uuid, p_amount integer)` は「今の `deferred_balance` ＋ `p_amount`」が上限を超えるとエラーにします。何も書き換えません。戻り値は `p_amount` を足した後の残りの枠（円）です
+- `check_deferred_limit` は、まず `lock_user_collection_context` で注文 → チャージ → 利用者の順に行を固定し、それから `app_private.assert_deferred_limit_locked` で判定します
+- `app_private.assert_deferred_limit_locked(p_user_id, p_amount)` はロックを取らない内部版です。呼び出し側がすでに同じトランザクションで利用者の行を固定している前提で、読んで判定するだけです。エラーと戻り値は `check_deferred_limit` と同じです
+- 確認は、`deferred_balance` を増やす DB 関数の中で、増やす前に行います。API から別の RPC として呼ぶと、確認と加算の間に別の処理が入り、上限をすり抜けます
+
+今、上限を確かめているのは注文の関数（`checkout_order`）だけです。利用者のチャージの関数（`apply_immediate_charge_to_deferred`）はまだ確かめていません（A が対応予定）。チャージの関数に足すときは、次のどちらかにしてください。
+
+- `app_private.lock_active_member` などで `users` を固定するより前に、関数の最初のロックとして `check_deferred_limit` を呼ぶ。後に置くと、利用者の行 → 注文の行の順に固定することになり、ほかの関数（注文 → チャージ → 利用者の順）とのあいだでデッドロックし得ます
+- または、先に `lock_user_collection_context` で固定してから、内部版の `app_private.assert_deferred_limit_locked` を呼ぶ。同じ関数の中で `check_deferred_limit` と `lock_user_collection_context` を両方呼ぶと、ロックを2回取ることになるので避けます
+
+`deferred_balance` を増やす経路と、上限の扱いは次のとおりです。
+
+| 経路 | DB 関数 | 上限 | 理由・補足 |
+|---|---|---|---|
+| 利用者の後払いの注文 | `checkout_order` | 対象（確かめる） | ポイントを引いた後、実際に後払いへ足す額だけを確かめる |
+| 利用者のチャージ | `apply_immediate_charge_to_deferred` | 対象（まだ確かめていない。A が対応予定） | |
+| 管理者による現金チャージ申請の承認 | `approve_pending_wallet_charge` | 対象外 | 管理者が判断して承認するため。今の利用者のチャージ API は申請を承認済みで作るので、承認待ちの申請は管理者側でしかできない。利用者が承認待ちの申請を作れるようにするときは見直す |
+| 現金回収の取り消し | `record_cash_collection`（取り消し） | 対象外 | 記録を元に戻すだけ。止めると、記録と実際の現金が合わなくなる |
+| 精算の取り消し | `revert_deferred_collection` | 対象外 | 同上 |
+| 旧システムからの引き継ぎ | `adjust_wallet_balances`（`lib/legacy-transfer.ts`） | 対象外 | 過去の借りをそのまま移す。上限を超えた利用者は、その後の後払いの注文が止まるだけ |
+
+| 場合 | エラーコード | メッセージ |
+|---|---|---|
+| 上限を超える | `LM001` | 後払いの上限（10,000円）を超えるため受け付けできません |
+| 金額が null・0 以下 | `22023` | 金額が不正です |
+| 利用者がいない | `P0002` | 利用者が見つかりません |
+
+`LM001` のときは、エラーの detail に `{"limit":10000,"current":9000,"requested":1500,"remaining":1000}` の形の JSON 文字列が入ります。API では 409 を返します。
+
+DBテストは `scripts/tests/deferred-limit-db.test.cjs` です。PGlite は接続が1本なので、複数の接続による同時実行は確かめていません。
