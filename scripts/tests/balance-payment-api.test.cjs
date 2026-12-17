@@ -218,3 +218,15 @@ test('stocktake submission uses the authenticated actor and rejects invalid or d
  assert.equal((await load(path,{rpc},{admin:{user:null,status:401,error:'unauthorized'}}).POST(request(body))).status,401);
  assert.equal(calls.length,1);
 });
+
+test('unlimited stock can be turned off only together with the current stock',async()=>{
+ const calls=[],filters=[];
+ const query={update(){return query},eq(){return query},or(value){filters.push(value);return query},select(){return query},maybeSingle:async()=>({data:null})};
+ const api=load('app/api/items/[id]/route.ts',{from:()=>query,rpc:async(name,args)=>{calls.push([name,plain(args)]);return{data:{ok:true,item:{id:order}}};}});
+ const put=body=>api.PUT(request(body),{params:{id:order}});
+ assert.equal((await put({is_unlimited_stock:false,price:100})).status,409);
+ assert.deepEqual(filters,['is_unlimited_stock.is.null,is_unlimited_stock.eq.false']);assert.equal(calls.length,0);
+ for(const stock of [-1,1.5,'3',null])assert.equal((await put({is_unlimited_stock:false,stock})).status,400);assert.equal(calls.length,0);
+ assert.equal((await put({is_unlimited_stock:false,price:100,stock:4})).status,200);
+ assert.deepEqual(calls,[['resume_stock_tracking',{p_item_id:order,p_stock:4,p_patch:{price:100},p_expected_updated_at:null,p_actor_id:other}]]);
+});
