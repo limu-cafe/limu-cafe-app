@@ -30,6 +30,15 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: '棚卸の記録の指定を確認してください' }, { status: 400 });
   }
   const db = createAdminClient();
+  // The count screen hides stock, and reads it when a count is entered.
+  const item = search.get('stock');
+  if (item !== null) {
+    if (!isObjectId(item)) return NextResponse.json({ error: '商品の指定を確認してください' }, { status: 400 });
+    const { data, error } = await db.from('items').select('stock, is_unlimited_stock').eq('id', item).maybeSingle();
+    if (error) return NextResponse.json({ error: '在庫を確認できませんでした' }, { status: 503 });
+    if (!data || data.is_unlimited_stock) return NextResponse.json({ error: '在庫を管理している商品を選んでください' }, { status: 404 });
+    return NextResponse.json({ stock: data.stock }, { headers: noCache });
+  }
   if (id) {
     const { data, error } = await db.from('stocktakes').select('result').eq('request_id', id).maybeSingle();
     if (error) return NextResponse.json({ error: '棚卸の記録を取得できませんでした' }, { status: 503 });
