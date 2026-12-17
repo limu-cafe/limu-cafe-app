@@ -44,7 +44,7 @@ test('order wallet payment and cash collection preserve the financial ledger', a
   const pointSql = fs.readFileSync(path.join(dir,'022_subscriptions.sql'),'utf8');
   await db.exec(pointSql.slice(pointSql.indexOf('create or replace function public.record_point_transaction(')).split('$$ language plpgsql;')[0]+'$$ language plpgsql;');
   await db.exec(fs.readFileSync(path.join(dir,'023_unlimited_stock_items.sql'),'utf8'));
-  await db.exec(fs.readFileSync(path.join(dir,'20261206000000_order_reversal_stock_choice.sql'),'utf8'));
+  await db.exec(fs.readFileSync(path.join(dir,'20261217152000_order_reversal_stock_choice.sql'),'utf8'));
   const pay = async (amount=130,balance=1000) => (await db.query("SELECT public.admin_pay_order_from_balance($1,$3,$4,$2,'本人に確認済み') AS r",[order,admin,amount,balance])).rows[0].r;
   const cash = async (kind='deferred_order',reverse=false) => (await db.query('SELECT public.record_cash_collection($1,$2,$3,$4) AS r',[kind,kind==='cash_charge'?charge:order,reverse,admin])).rows[0].r;
   const collect = async (amount=1130,method='cash') => (await db.query("SELECT public.complete_deferred_collection($1,$2,$3,'2026-01-01','2026-10-17',$4) AS r",[user,amount,method,admin])).rows[0].r;

@@ -9,7 +9,7 @@
 ## 変更したファイルと内容
 
 ### 1. DBマイグレーション
-- `supabase/migrations/20261206000000_order_reversal_stock_choice.sql`
+- `supabase/migrations/20261217152000_order_reversal_stock_choice.sql`
   - `public.refund_order(p_order_id uuid, p_actor_id uuid, p_restore_stock boolean)` を追加
   - `public.cancel_non_card_order(p_order_id uuid, p_actor_id uuid, p_restore_stock boolean)` を追加
   - `p_restore_stock` が `null` の場合はエラー（`22023`）で拒否
@@ -55,5 +55,5 @@
 - 返金・取り消し時の初期選択（「戻す／戻さない」のどちらを既定にするか）は回答待ちのため、現在は **未選択必須** にしています。決定後に `OrderDetailClient.tsx` の初期値だけ変更すれば対応できます。
 
 ### マイグレーション・PR前チェック
-- マージ前に他メンバーのマイグレーション日時（現在 `20261206000000`）と前後しないか声をかけ合ってください。
+- マージ前に他メンバーのマイグレーション日時（現在 `20261217152000`）と前後しないか声をかけ合ってください。
 - PR前に `npm run verify`（型検査・テスト・ビルド）の通過を確認してください。
