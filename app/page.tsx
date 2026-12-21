@@ -9,6 +9,7 @@ import { Suspense } from 'react';
 import DeferredDataPlaceholder from '@/components/user/DeferredDataPlaceholder';
 import { loadItemDisplayOrder } from '@/lib/item-order-server';
 import { sortItemsByDisplayOrder } from '@/lib/item-order';
+import { catalogImageUrl } from '@/lib/catalog-image';
 import {
   isMissingItemEnhancementColumns,
   ITEM_SELECT_ENHANCED,
@@ -59,6 +60,7 @@ async function HomeContent({ userId }: { userId: string }) {
   const categoryMap = new Map(((categories ?? []) as Category[]).map((category) => [category.id, category]));
   const itemList = sortItemsByDisplayOrder((items ?? []) as Item[], displayOrder.itemIds).map((item) => ({
     ...normalizeItem(item),
+    image_url: catalogImageUrl(item.id, item.image_url),
     category: item.category_id ? categoryMap.get(item.category_id) : undefined,
   }));
   const favoriteItemIds = (favoriteItems ?? []).map((favorite: { item_id: string }) => favorite.item_id);

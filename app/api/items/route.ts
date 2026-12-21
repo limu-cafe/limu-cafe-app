@@ -10,14 +10,12 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const supabase = createAdminClient();
-  const { data, error } = await supabase
-    .from('items')
-    .select('*, category:categories(*)')
-    .order('created_at', { ascending: false });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   try {
-    const displayOrder = await loadItemDisplayOrder(supabase);
+    const [{ data, error }, displayOrder] = await Promise.all([
+      supabase.from('items').select('*, category:categories(*)').order('created_at', { ascending: false }),
+      loadItemDisplayOrder(supabase),
+    ]);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json(sortItemsByDisplayOrder(data ?? [], displayOrder.itemIds));
   } catch {
     return NextResponse.json({ error: '商品一覧を取得できませんでした' }, { status: 500 });
