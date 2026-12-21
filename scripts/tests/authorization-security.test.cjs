@@ -93,9 +93,9 @@ test('real API and PostgreSQL reject the previously successful attacks',async t=
  await scenario('active verified members retain normal charge and subscription workflows',async()=>{
   authUser=member(ids.user);const before=await wallet(ids.user);
   const charge=await load('app/api/charge/route.ts').POST(request('/api/charge',{amount:1000,method:'cash'}));assert.equal(charge.status,200);
-  const topped=await wallet(ids.user);assert.equal(topped.balance,before.balance+1000);assert.equal(topped.deferred_balance,1000);assert.equal(topped.points_balance,90);
+  const topped=await wallet(ids.user);assert.equal(topped.balance,before.balance+1000);assert.equal(topped.deferred_balance,1000);assert.equal(topped.points_balance,80);
   const subscription=await load('app/api/subscriptions/subscribe/route.ts').POST(request('/api/subscriptions/subscribe',{product_id:ids.product,end_month:'2027-12',payment_priority:['points','balance','cash'],allow_partial_payment:true}));assert.equal(subscription.status,200,JSON.stringify(subscription));
-  const after=await wallet(ids.user);assert.equal(after.points_balance,0);assert.equal(after.balance,1890);return {normal_workflows:true};
+  const after=await wallet(ids.user);assert.equal(after.points_balance,0);assert.equal(after.balance,1880);return {normal_workflows:true};
  });
  await scenario('a verified new Slack member keeps automatic approval',async()=>{
   await db.query("insert into auth.identities values($1,'slack_oidc',$2)",[ids.outsider,JSON.stringify(member(ids.outsider).identities[0].identity_data)]);

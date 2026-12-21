@@ -4,7 +4,7 @@ import { requireAdminSession } from '@/lib/admin-session';
 import { createAdminClient } from '@/lib/supabase/server';
 import { isObjectId } from '@/lib/admin-objects';
 
-export const paymentViews = ['/', '/mypage', '/admin', '/admin/orders', '/admin/transactions', '/admin/users', '/admin/charge', '/admin/settlement', '/admin/cashbox', '/admin/reimbursements', '/admin/audit'];
+export const paymentViews = ['/', '/mypage', '/admin', '/admin/orders', '/admin/transactions', '/admin/users', '/admin/charge', '/admin/settlement', '/admin/points', '/admin/cashbox', '/admin/reimbursements', '/admin/audit'];
 export function refreshPaymentViews(orderId?: string) {
   for (const path of paymentViews) revalidatePath(path);
   if (orderId) revalidatePath(`/admin/orders/${orderId}`);
