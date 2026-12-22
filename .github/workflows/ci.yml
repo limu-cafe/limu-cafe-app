@@ -36,3 +36,35 @@ jobs:
       - run: npm ci
 
       - run: npm run verify
+
+  # Orders, top-ups, collections and refunds on several connections at once. The database
+  # is a throwaway container on the runner; the job fails when it cannot be reached.
+  concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        # The same version as the debug Supabase project.
+        image: postgres:17.6
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run test:concurrency
+        env:
+          CONCURRENCY_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
