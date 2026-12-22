@@ -1,6 +1,6 @@
 // Isolated PostgreSQL only (PGlite); nothing here connects to Supabase or the network.
-// PGlite uses one connection: two requests with the same ID arriving at the same moment
-// cannot be reproduced here and still need a multi-connection check on staging.
+// PGlite uses one connection: requests arriving at the same moment are tested in
+// concurrency/order-charge.test.cjs instead.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
