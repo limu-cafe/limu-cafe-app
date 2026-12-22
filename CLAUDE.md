@@ -4,11 +4,11 @@
 
 ## コマンド
 - `npm run verify`: 型検査・テスト・ビルド。PRの前に必ず通す
-- テストを個別に実行する時は `PGLITE_MODULE=@electric-sql/pglite` を付ける（無いとDBテストが黙ってskipされる）
+- テストの個別実行: `node --test scripts/tests/ファイル名.test.cjs`。DBテストは devDependencies の PGlite で動き、skip されない（`PGLITE_MODULE` は別の PGlite に差し替える時だけ指定する）
 
 ## このリポジトリの決まり
 - DBの変更は `supabase/migrations/YYYYMMDDHHMMSS_名前.sql` で追加する。既存のマイグレーションは書き換えない
-- お金・在庫・ポイントを動かす処理は、1つのDB関数（RPC）で1トランザクションにする。APIから複数回に分けて書き込まない。お手本は `record_purchase_v2`、`record_stock_receipt`、`record_stocktake`（`app/api/charge` は分けて書く古い形なので真似しない）
+- お金・在庫・ポイントを動かす処理は、1つのDB関数（RPC）で1トランザクションにする。APIから複数回に分けて書き込まない。お手本は `record_purchase_v2`、`record_stock_receipt`、`record_stocktake`
 - そのDB関数は `security invoker set search_path = ''`。再試行ID（`p_request_id`）か状態の確認で二重登録を防ぎ、行ロックは id 順、操作者を `admin_audit_logs` に記録する。execute は `public, anon, authenticated` から revoke し、`service_role` だけに grant する
 - 在庫を増減したら必ず `stock_history` に残す（`reason`: restock / purchase / adjustment / discard）
 - 管理者APIは `requireAdminSession()`、利用者APIは `requireMemberSession()` で認証する。管理者向けのお金・在庫のRPCを呼ぶAPIは `runAdminPayment()`（`lib/payment-api.ts`）を通す。操作者IDはセッションから取り、リクエスト本文の値は使わない
@@ -17,7 +17,7 @@
 - DB関数を足したら、二重送信で1回分だけ反映、失敗時に何も変わらない、anon/authenticated が実行できない、の3点をテストする
 
 ## 作業の作法
-- `debug` から作業ブランチを切り、`debug` 宛てにPR（README の `main` 起点の手順は使わない）。自分でマージしない（他の1人の承認後に管理者が行う）
+- `debug` から作業ブランチを切り、`debug` 宛てにPR。承認のレビューは必須ではなく、自分でマージしてよい（CI が赤いものはマージしない）。`main` への反映は三好さんが行う
 - 頼まれていないコミットやpushはしない
 - 1PR=1目的。他の担当のファイルを変える時は先に本人へ伝える
 - PR本文に、変更内容と理由、追加したマイグレーション、確認したこと、確認できていないことを書く

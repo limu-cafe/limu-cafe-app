@@ -1,6 +1,6 @@
 // The ceiling itself lives in the database (public.deferred_balance_limit()).
 // These helpers only shape what the screens show. The decision is made in the database,
-// and today only by checkout_order: top-ups are not checked yet.
+// by checkout_order (orders) and create_immediate_charge (top-ups).
 const yen = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value);
 
 export type DeferredAllowance = { limit: number; deferred_balance: number; remaining: number };
@@ -24,8 +24,8 @@ export function parseDeferredLimitDetail(details: unknown): { limit: number; rem
 
 /**
  * Reads the 409 answer an API gives when the deferred ceiling would be exceeded:
- * { code: 'deferred_limit_exceeded', limit, remaining }. The order API returns it
- * today; the charge API will once its database function checks the ceiling.
+ * { code: 'deferred_limit_exceeded', limit, remaining }. Both the order API
+ * and the charge API return it.
  * Returns null for any other answer. limit / remaining are null when missing.
  */
 export function deferredLimitRejection(status: number | null, body: unknown): { limit: number | null; remaining: number | null } | null {

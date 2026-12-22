@@ -22,7 +22,7 @@
 現在の運用メモ
 - ログインは Slack OAuth を利用
 - ユーザー画面は日本語 / 英語切り替えに対応
-- クレジットカード決済 UI はありますが、本運用ではまだ未使用
+- クレジットカード決済は使っていません。利用者の画面の選択肢は外してあり、DB の区分 `stripe` と、管理画面などの表示だけが残っています
 - Slack 通知は `SLACK_WEBHOOK_ADMIN` と Bot DM を利用
 - 返金、要望、旧データ引き継ぎ、精算通知まで管理画面と Slack を連携
 
@@ -54,8 +54,8 @@
 3. push する前にローカルで `npm run verify` を実行する
 4. GitHub に push する（push すると CI が自動で走る。詳しくは「3. 開発の進め方」の CI）
 5. Vercel Preview で確認する
-6. 問題なければ `debug` 宛ての PR を出す。自分以外の1人が確認してマージする。CI が赤いものはマージしない
-7. デバッグ環境（`limucafe-app-debug`）で確認できた変更を、`debug` → `main` の PR で本番へ反映する
+6. 問題なければ `debug` 宛ての PR を出す。承認のレビューは必須ではなく、自分でマージしてよい。CI が赤いものはマージしない
+7. デバッグ環境（`limucafe-app-debug`）で確認できた変更を、`debug` → `main` の PR で本番へ反映する（三好さんが行う）
 
 補足
 - `main` は branch protection で保護する前提
@@ -433,8 +433,8 @@ select count(*) from public.legacy_purchase_history;
 4. push する前にローカルで `npm run verify` を実行する（typecheck / test / build をまとめて確認）
 5. GitHub へ push（CI が走る）
 6. Vercel Preview で確認
-7. 問題なければ `debug` 宛ての PR を作る。自分以外の1人が確認してマージする
-8. デバッグ環境で確認した後、`debug` → `main` の PR で本番へ反映する
+7. 問題なければ `debug` 宛ての PR を作る。承認のレビューは必須ではなく、自分でマージしてよい（CI が赤いものはマージしない）
+8. デバッグ環境で確認した後、`debug` → `main` の PR で本番へ反映する（三好さんが行う）
 
 マイグレーションを足すときは、ファイル名の日時を `debug` の最新のマイグレーションより後にします。`debug` へマージする直前にもう一度確かめ、ほかの人のマイグレーションが先に入っていたら付け直してください。
 
@@ -659,7 +659,9 @@ node --test scripts/tests/item-order-db.test.cjs
 - `app_private.assert_deferred_limit_locked(p_user_id, p_amount)` はロックを取らない内部版です。呼び出し側がすでに同じトランザクションで利用者の行を固定している前提で、読んで判定するだけです。エラーと戻り値は `check_deferred_limit` と同じです
 - 確認は、`deferred_balance` を増やす DB 関数の中で、増やす前に行います。API から別の RPC として呼ぶと、確認と加算の間に別の処理が入り、上限をすり抜けます
 
-今、上限を確かめているのは注文の関数（`checkout_order`）だけです。利用者のチャージの関数（`apply_immediate_charge_to_deferred`）はまだ確かめていません（A が対応予定）。チャージの関数に足すときは、次のどちらかにしてください。
+上限を確かめているのは、注文の関数（`checkout_order`）と、利用者のチャージの関数（`create_immediate_charge`）です。どちらも、先に `lock_user_collection_context` で固定してから、内部版の `app_private.assert_deferred_limit_locked` を呼びます。`create_immediate_charge` が中で呼ぶ `apply_immediate_charge_to_deferred` は、上限を確かめずに加算だけを行うので、API から直接呼ばないでください。
+
+ほかの関数に上限の確認を足すときは、次のどちらかにしてください。
 
 - `app_private.lock_active_member` などで `users` を固定するより前に、関数の最初のロックとして `check_deferred_limit` を呼ぶ。後に置くと、利用者の行 → 注文の行の順に固定することになり、ほかの関数（注文 → チャージ → 利用者の順）とのあいだでデッドロックし得ます
 - または、先に `lock_user_collection_context` で固定してから、内部版の `app_private.assert_deferred_limit_locked` を呼ぶ。同じ関数の中で `check_deferred_limit` と `lock_user_collection_context` を両方呼ぶと、ロックを2回取ることになるので避けます
@@ -669,7 +671,7 @@ node --test scripts/tests/item-order-db.test.cjs
 | 経路 | DB 関数 | 上限 | 理由・補足 |
 |---|---|---|---|
 | 利用者の後払いの注文 | `checkout_order` | 対象（確かめる） | ポイントを引いた後、実際に後払いへ足す額だけを確かめる |
-| 利用者のチャージ | `apply_immediate_charge_to_deferred` | 対象（まだ確かめていない。A が対応予定） | |
+| 利用者のチャージ | `create_immediate_charge` | 対象（確かめる） | チャージする額をそのまま確かめる。同じ再試行IDの再送は、上限の確認より前に1回目の結果を返す |
 | 管理者による現金チャージ申請の承認 | `approve_pending_wallet_charge` | 対象外 | 管理者が判断して承認するため。今の利用者のチャージ API は申請を承認済みで作るので、承認待ちの申請は管理者側でしかできない。利用者が承認待ちの申請を作れるようにするときは見直す |
 | 現金回収の取り消し | `record_cash_collection`（取り消し） | 対象外 | 記録を元に戻すだけ。止めると、記録と実際の現金が合わなくなる |
 | 精算の取り消し | `revert_deferred_collection` | 対象外 | 同上 |
@@ -718,7 +720,7 @@ DBテストは `scripts/tests/checkout-limit-idempotency-db.test.cjs` です。P
 
 ## 画面に出す後払いの残りの枠
 
-`GET /api/deferred-limit` は、ログイン中の利用者の `{ limit, deferred_balance, remaining }`（上限・今の未精算額・残りの枠、円）を返します。表示のためだけのものです。上限を確かめているのは、今は注文の DB 関数（`checkout_order`）だけで、チャージの DB 関数はまだ確かめていません（「後払いの上限」を参照）。取得に失敗した画面は枠を表示せず、判定はサーバーに任せます。
+`GET /api/deferred-limit` は、ログイン中の利用者の `{ limit, deferred_balance, remaining }`（上限・今の未精算額・残りの枠、円）を返します。表示のためだけのものです。上限は、注文の DB 関数（`checkout_order`）とチャージの DB 関数（`create_immediate_charge`）が確かめます（「後払いの上限」を参照）。取得に失敗した画面は枠を表示せず、判定はサーバーに任せます。
 
 購入手続き画面（`app/checkout/page.tsx`）の動き：
 
@@ -735,7 +737,7 @@ DBテストは `scripts/tests/checkout-limit-idempotency-db.test.cjs` です。P
   - この仕組みは `lib/checkout.ts` の `CheckoutSubmission` と `checkoutOutcome` にまとめています
 - 後払いの精算方法の選択（現金／クレカ）は画面から外しました。後払いの注文は `deferred_settlement_method: "cash"` で送ります。DB の区分 `stripe` と、管理画面・注文完了画面の表示は残しています
 
-チャージ画面（`app/charge/page.tsx`）も同じ `/api/deferred-limit` で残りの枠を表示し、枠を超える金額では確認画面へ進めません。クレジットカード（Stripe 準備中）の選択肢は外しました。チャージ API に送る内容（`{ amount, method: "cash" }`）は変えていません。
+チャージ画面（`app/charge/page.tsx`）も同じ `/api/deferred-limit` で残りの枠を表示し、枠を超える金額では確認画面へ進めません。クレジットカード（Stripe 準備中）の選択肢は外しました。チャージ API には `{ amount, method: "cash", request_id }` を送ります。
 
-- チャージの上限は、画面での案内のみです。チャージ API（`/api/charge`）と DB 関数（`apply_immediate_charge_to_deferred`）は、まだ上限を確かめません（A が対応予定）
-- チャージ API が上限を確かめるようになったときに備えて、画面は注文 API と同じ形の 409（`code: "deferred_limit_exceeded"`、`limit`・`remaining`）を扱います。日本語・英語の文言で知らせ、確認画面を閉じ、枠を読み直します。それ以外の失敗（今の 500 を含む）は、これまでどおり API のメッセージを出します。応答を読む処理は `lib/deferred-limit.ts` の `deferredLimitRejection` で、注文画面と共通です
+- 画面の残りの枠は案内です。上限の判定は、チャージ API（`/api/charge`）が呼ぶ DB 関数（`create_immediate_charge`）が行います
+- 上限を超えると、チャージ API は注文 API と同じ形の 409（`code: "deferred_limit_exceeded"`、`limit`・`remaining`）を返します。画面は日本語・英語の文言で知らせ、確認画面を閉じ、枠を読み直します。それ以外の失敗は、これまでどおり API のメッセージを出します。応答を読む処理は `lib/deferred-limit.ts` の `deferredLimitRejection` で、注文画面と共通です
