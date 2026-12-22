@@ -4,7 +4,7 @@
 
 ## コマンド
 - `npm run verify`: 型検査・テスト・ビルド。PRの前に必ず通す
-- テストを個別に実行する時は `PGLITE_MODULE=@electric-sql/pglite` を付ける（無いとDBテストが黙ってskipされる）
+- テストの個別実行: `node --test scripts/tests/ファイル名.test.cjs`。DBテストは devDependencies の PGlite で動き、skip されない（`PGLITE_MODULE` は別の PGlite に差し替える時だけ指定する）
 
 ## このリポジトリの決まり
 - DBの変更は `supabase/migrations/YYYYMMDDHHMMSS_名前.sql` で追加する。既存のマイグレーションは書き換えない

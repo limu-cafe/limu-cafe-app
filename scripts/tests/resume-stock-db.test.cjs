@@ -2,8 +2,8 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const id=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
 const [actor,a]=[1,10].map(id),dir=path.resolve(__dirname,'../../supabase/migrations');
 // Isolated PostgreSQL, no network.
-test('turning unlimited stock off records the entered stock once together with the other edits',{skip:!process.env.PGLITE_MODULE},async t=>{
- const {PGlite}=require(process.env.PGLITE_MODULE),db=new PGlite();t.after(()=>db.close());
+test('turning unlimited stock off records the entered stock once together with the other edits',async t=>{
+ const {PGlite}=require(process.env.PGLITE_MODULE || '@electric-sql/pglite'),db=new PGlite();t.after(()=>db.close());
  await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
  CREATE TABLE users(id uuid PRIMARY KEY,is_active boolean DEFAULT true,is_approved boolean DEFAULT true);
  CREATE TABLE items(id uuid PRIMARY KEY,name text NOT NULL,english_name text,description text,price int NOT NULL,category_id uuid,stock_alert_threshold int DEFAULT 3,image_url text,is_available boolean DEFAULT true,is_unlimited_stock boolean DEFAULT false,stock int NOT NULL,updated_at timestamptz DEFAULT now());

@@ -2,8 +2,8 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const id=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
 const [actor,a,b,c,unlimited]=[1,10,11,12,13].map(id),dir=path.resolve(__dirname,'../../supabase/migrations');
 // Isolated PostgreSQL, no network. One connection: ordering is covered, concurrent load is not.
-test('a stocktake applies the counted difference once and keeps purchases made while counting',{skip:!process.env.PGLITE_MODULE},async t=>{
- const {PGlite}=require(process.env.PGLITE_MODULE),db=new PGlite();t.after(()=>db.close());
+test('a stocktake applies the counted difference once and keeps purchases made while counting',async t=>{
+ const {PGlite}=require(process.env.PGLITE_MODULE || '@electric-sql/pglite'),db=new PGlite();t.after(()=>db.close());
  await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role BYPASSRLS;
  CREATE TABLE users(id uuid PRIMARY KEY,name text,is_active boolean DEFAULT true,is_approved boolean DEFAULT true);
  CREATE TABLE items(id uuid PRIMARY KEY,name text,stock int NOT NULL,is_unlimited_stock boolean DEFAULT false);
