@@ -12,7 +12,8 @@
     "legacy:import": "node scripts/import-legacy-data.mjs",
     "test": "node --test scripts/tests/*.test.cjs",
     "typecheck": "tsc --noEmit --incremental false",
-    "verify": "npm run typecheck && npm test && npm run build"
+    "verify": "npm run typecheck && npm test && npm run build",
+    "test:concurrency": "node --test scripts/tests/concurrency/order-charge.test.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "0.1.0",
@@ -35,6 +36,7 @@
     "@types/react-dom": "19.3.0",
     "eslint": "^8",
     "eslint-config-next": "14.2.35",
+    "pg": "8.23.1",
     "postcss": "8.5.31",
     "tailwindcss": "4.3.3",
     "typescript": "^5"

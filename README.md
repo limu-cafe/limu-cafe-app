@@ -439,7 +439,7 @@ select count(*) from public.legacy_purchase_history;
 マイグレーションを足すときは、ファイル名の日時を `debug` の最新のマイグレーションより後にします。`debug` へマージする直前にもう一度確かめ、ほかの人のマイグレーションが先に入っていたら付け直してください。
 
 CI（`.github/workflows/ci.yml`）
-- 次のときに GitHub Actions で `npm run verify` を実行する
+- 次のときに GitHub Actions で `npm run verify` と `npm run test:concurrency`（同時実行テスト）を、別々のジョブで実行する
   - どのブランチでも、push したとき（作業ブランチも含む）
   - `debug`・`main` 宛ての PR を出したとき、更新したとき
   - GitHub の Actions 画面から手動で実行したとき（`workflow_dispatch`）
@@ -685,7 +685,7 @@ node --test scripts/tests/item-order-db.test.cjs
 
 `LM001` のときは、エラーの detail に `{"limit":10000,"current":9000,"requested":1500,"remaining":1000}` の形の JSON 文字列が入ります。API では 409 を返します。
 
-DBテストは `scripts/tests/deferred-limit-db.test.cjs` です。PGlite は接続が1本なので、複数の接続による同時実行は確かめていません。
+DBテストは `scripts/tests/deferred-limit-db.test.cjs` です。PGlite は接続が1本なので、注文とチャージが同時に走る場合は「同時実行テスト」で確かめます。
 
 ## 注文の上限確認と再試行ID
 
@@ -716,7 +716,18 @@ DBテストは `scripts/tests/deferred-limit-db.test.cjs` です。PGlite は接
 
 `checkout_order` の引数が7つになったので、6引数の関数は削除しています。マイグレーションを戻す場合は、`20261022205934_security_hardening.sql` の定義を作り直してください。
 
-DBテストは `scripts/tests/checkout-limit-idempotency-db.test.cjs` です。PGlite は接続が1本なので、同じ ID が同時に届く場合と、同じ利用者の注文とチャージが同時に走る場合は確かめていません。
+DBテストは `scripts/tests/checkout-limit-idempotency-db.test.cjs` です。PGlite は接続が1本なので、同じ ID が同時に届く場合と、同じ利用者の注文とチャージが同時に走る場合は、次の「同時実行テスト」で確かめます。
+
+## 同時実行テスト
+
+`npm run test:concurrency` は、本物の PostgreSQL に複数の接続でつなぎ、注文・チャージ・現金回収・返金を同時に動かします。CI では `concurrency` ジョブが、使い捨ての PostgreSQL を用意して毎回実行します。`npm run verify` には含まれないので、手元に PostgreSQL がなくても `verify` は通ります。
+
+- 接続先は環境変数 `CONCURRENCY_DATABASE_URL` で指定します（例：`postgres://postgres:パスワード@localhost:5432/postgres`）。データベースとロールを作れるユーザーが必要です。未設定のときや、つながらないときは、skip ではなく失敗します
+- つなげるのは `localhost`・`127.0.0.1`・`::1` だけです。Supabase のロールがあるサーバーも、トンネル経由とみなして止めます。debug と本番の Supabase には使わないでください
+- 毎回、新しいデータベース（`limu_concurrency_…`）を作り、マイグレーションを書き換えずに順に当て、終わったら消します。サーバーにもともとあるデータベースは変更しません。`anon`・`authenticated`・`service_role` のロールは、なければ作り、サーバーに残ります
+- Supabase の代わりに用意しているのは、この3つのロール、`auth.users`・`auth.identities`・`auth.uid()`、`public` スキーマの既定の権限だけです
+- 送る間隔の乱数の種は `seed` として表示します。`CONCURRENCY_SEED` に同じ値を渡すと同じ間隔で送ります（サーバー側のタイミングまでは同じになりません）
+- 直っていない既知の問題は `todo` として表示され、CI は失敗しません。直したら `todo` を外してください
 
 ## 画面に出す後払いの残りの枠
 
